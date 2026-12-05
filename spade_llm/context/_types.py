@@ -149,6 +149,23 @@ def create_assistant_tool_call_message(
     return {"role": "assistant", "content": None, "tool_calls": formatted_calls}
 
 
+def tool_result_to_text(result: Any) -> str:
+    """
+    Text sent to the LLM for a tool result.
+
+    Strings are sent as they are; Pydantic models, dicts, lists and other
+    JSON-serializable values as JSON; anything else with ``str()``.
+    """
+    if isinstance(result, str):
+        return result
+    if hasattr(result, "model_dump_json"):
+        return result.model_dump_json()
+    try:
+        return json.dumps(result, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return str(result)
+
+
 def create_tool_result_message(result: Any, tool_call_id: str) -> ToolResultMessage:
     """Format a tool result as a ToolResultMessage."""
-    return {"role": "tool", "content": str(result), "tool_call_id": tool_call_id}
+    return {"role": "tool", "content": tool_result_to_text(result), "tool_call_id": tool_call_id}

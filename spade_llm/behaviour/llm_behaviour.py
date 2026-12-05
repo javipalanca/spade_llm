@@ -21,12 +21,14 @@ from ..guardrails import (
     apply_input_guardrails,
     apply_output_guardrails,
 )
+from ..hooks import CallbackContext, ModelRequest, run_after_hooks, run_before_hooks
 from ..providers.base_provider import BaseLLMProvider
 from ..routing import RoutingFunction, RoutingResponse
 from ..structured_output import ReadyForStructuredOutputTool
 from ..tools import LLMTool
+from ..tools.function_tool import FunctionTool, ToolContext
 from ..utils import generate_conversation_id
-from ..utils.conversation_utils import _current_conversation_id
+from ..utils.conversation_utils import _current_conversation_id, get_current_conversation_id
 
 logger = logging.getLogger("spade_llm.behaviour")
 
@@ -84,6 +86,7 @@ class LLMBehaviour(CyclicBehaviour):
         max_tool_iterations: int = 20,
         concurrent_conversations: bool = True,
         parallel_tool_calls: bool = True,
+        hooks: Optional[List[Any]] = None,
     ):
         """
         Initialize the LLM behaviour.
@@ -117,6 +120,8 @@ class LLMBehaviour(CyclicBehaviour):
             parallel_tool_calls: If True (default), the tool calls requested by the LLM in one turn
                 are executed concurrently. Their results are added to the context in the order
                 the LLM requested them.
+            hooks: Objects with ``before_*``/``after_*`` methods called around each message,
+                LLM call and tool call (see :class:`spade_llm.hooks.AgentHooks`).
         """
         super().__init__()
         self.provider = llm_provider
@@ -157,6 +162,10 @@ class LLMBehaviour(CyclicBehaviour):
         self.max_tool_iterations = max_tool_iterations
         self.concurrent_conversations = concurrent_conversations
         self.parallel_tool_calls = parallel_tool_calls
+        self.hooks: List[Any] = list(hooks or [])
+
+        # Per-conversation state for hooks and tools (CallbackContext.state)
+        self._conversation_states: Dict[str, Dict[str, Any]] = {}
 
         # Track active conversations
         self._active_conversations: Dict[str, Dict[str, Any]] = {}
@@ -296,12 +305,14 @@ class LLMBehaviour(CyclicBehaviour):
         # Auto-inject interaction memory if available
         await self._inject_interaction_memory(conversation_id)
 
+        ctx = self._callback_context(conversation_id, processed_msg)
+
         # Process the conversation with the LLM
         try:
             if self.hard_timeout is not None:
                 try:
                     async with asyncio.timeout(self.hard_timeout):
-                        await self._process_message_with_llm(processed_msg, conversation_id)
+                        await self._process_message_with_llm(processed_msg, conversation_id, ctx)
                 except asyncio.TimeoutError:
                     logger.error(
                         f"Hard timeout ({self.hard_timeout}s) reached for conversation "
@@ -315,7 +326,7 @@ class LLMBehaviour(CyclicBehaviour):
                     )
                     await self.send(reply)
             else:
-                await self._process_message_with_llm(processed_msg, conversation_id)
+                await self._process_message_with_llm(processed_msg, conversation_id, ctx)
         except Exception as e:
             logger.exception("Error processing message of conversation %s: %s", conversation_id, e)
             await self._end_conversation(conversation_id, ConversationState.ERROR)
@@ -325,14 +336,51 @@ class LLMBehaviour(CyclicBehaviour):
             reply.body = f"Error processing your message ({type(e).__name__}). Please try again later."
             await self.send(reply)
 
-    async def _process_message_with_llm(self, msg: Message, conversation_id: str):
+    def _callback_context(self, conversation_id: str, msg: Optional[Message]) -> CallbackContext:
+        """The context given to hooks while a message of a conversation is processed."""
+        state = self._conversation_states.setdefault(conversation_id, {})
+        return CallbackContext(conversation_id=conversation_id, message=msg, behaviour=self, state=state)
+
+    def get_conversation_data(self, conversation_id: str) -> Dict[str, Any]:
+        """The per-conversation state used by hooks and tools (``CallbackContext.state``)."""
+        return self._conversation_states.setdefault(conversation_id, {})
+
+    async def _call_model(
+        self,
+        ctx: CallbackContext,
+        tools: Optional[List[LLMTool]],
+        output_schema: Optional[Any],
+        iteration: int,
+    ) -> Dict[str, Any]:
+        """Call the LLM, running the ``before_model``/``after_model`` hooks."""
+        request = ModelRequest(tools=list(tools or []), output_schema=output_schema, iteration=iteration)
+        response = await run_before_hooks(self.hooks, "before_model", ctx, request)
+        if response is None:
+            response = await self.provider.get_llm_response(
+                self.context, request.tools or None, ctx.conversation_id, request.output_schema
+            )
+        return await run_after_hooks(self.hooks, "after_model", ctx, response)
+
+    async def _process_message_with_llm(
+        self, msg: Message, conversation_id: str, ctx: Optional[CallbackContext] = None
+    ):
         """
         Process a message with the LLM, handling multiple sequential tool calls.
 
         Args:
             msg: The message to process
             conversation_id: The ID of the conversation
+            ctx: Context for hooks and tools (created if not given)
         """
+        if ctx is None:
+            ctx = self._callback_context(conversation_id, msg)
+
+        # A before_agent hook can answer without calling the LLM
+        hook_response = await run_before_hooks(self.hooks, "before_agent", ctx)
+        if hook_response is not None:
+            await self._finish_response(str(hook_response), msg, conversation_id, ctx, None)
+            return
+
         final_response = None
         structured_response = None
         max_tool_iterations = self.max_tool_iterations  # Limit to prevent infinite loops
@@ -374,9 +422,7 @@ class LLMBehaviour(CyclicBehaviour):
                     break
 
                 # Pass prepared tools to provider for this specific call
-                llm_response = await self.provider.get_llm_response(
-                    self.context, prepared_tools, conversation_id, output_schema
-                )
+                llm_response = await self._call_model(ctx, prepared_tools, output_schema, current_iteration)
 
                 tool_calls = llm_response.get("tool_calls", [])
                 text_response = llm_response.get("text")
@@ -407,7 +453,7 @@ class LLMBehaviour(CyclicBehaviour):
                 regular_calls = [tc for tc in tool_calls if tc is not ready_call]
 
                 for tool_name, tool_id, result in await self._execute_tool_calls(
-                    regular_calls, prepared_tools, current_iteration
+                    regular_calls, prepared_tools, current_iteration, ctx
                 ):
                     self.context.add_tool_result(tool_name, result, tool_id, conversation_id)
 
@@ -423,9 +469,7 @@ class LLMBehaviour(CyclicBehaviour):
                 # If the ready signal was detected, generate structured output
                 if structured_output_ready:
                     logger.info("Generating structured output with parsing API")
-                    structured_llm_response = await self.provider.get_llm_response(
-                        self.context, tools=None, conversation_id=conversation_id, output_schema=output_schema
-                    )
+                    structured_llm_response = await self._call_model(ctx, None, output_schema, current_iteration + 1)
                     structured_response = structured_llm_response.get("structured")
                     if structured_response:
                         logger.info(f"Successfully generated structured output: {type(structured_response).__name__}")
@@ -453,9 +497,7 @@ class LLMBehaviour(CyclicBehaviour):
                         conversation_id,
                     )
                 output_schema = self.context.get_output_schema(conversation_id) or self.output_schema
-                force_response = await self.provider.get_llm_response(
-                    self.context, tools=None, conversation_id=conversation_id, output_schema=output_schema
-                )
+                force_response = await self._call_model(ctx, None, output_schema, current_iteration + 1)
                 final_response = force_response.get("text")
                 structured_response = force_response.get("structured")
 
@@ -481,6 +523,20 @@ class LLMBehaviour(CyclicBehaviour):
                 "I'm sorry, I couldn't complete this request properly. Please try again or rephrase your query."
             )
 
+        await self._finish_response(final_response, msg, conversation_id, ctx, structured_response)
+
+    async def _finish_response(
+        self,
+        final_response: str,
+        msg: Message,
+        conversation_id: str,
+        ctx: CallbackContext,
+        structured_response: Optional[Any],
+    ) -> None:
+        """Run the after_agent hooks and the output guardrails, then record and send the response."""
+        final_response = await run_after_hooks(self.hooks, "after_agent", ctx, final_response)
+        final_response = str(final_response)
+
         # Apply output guardrails before sending (skip for structured responses)
         if not structured_response:
             final_response = await apply_output_guardrails(
@@ -504,7 +560,11 @@ class LLMBehaviour(CyclicBehaviour):
         await self._send_response(final_response, msg, conversation_id, structured_response)
 
     async def _execute_tool_calls(
-        self, tool_calls: List[Dict[str, Any]], tools: List[LLMTool], iteration: int
+        self,
+        tool_calls: List[Dict[str, Any]],
+        tools: List[LLMTool],
+        iteration: int,
+        ctx: Optional[CallbackContext] = None,
     ) -> List[Tuple[str, str, Any]]:
         """
         Execute the tool calls of one LLM turn.
@@ -525,15 +585,32 @@ class LLMBehaviour(CyclicBehaviour):
                 error_msg = f"Tool {tool_name} not found"
                 logger.error(error_msg)
                 return tool_name, tool_id, {"error": error_msg}
-            try:
-                result = await tool.execute(**tool_args)
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                error_msg = f"Error executing tool {tool_name}: {str(e)}"
-                logger.error(error_msg)
-                return tool_name, tool_id, {"error": error_msg}
-            logger.info(f"Tool {tool_name} executed successfully")
+
+            tool_ctx = ToolContext(
+                conversation_id=ctx.conversation_id if ctx else (get_current_conversation_id() or ""),
+                message=ctx.message if ctx else None,
+                behaviour=self,
+                state=ctx.state if ctx else {},
+                tool_call_id=tool_id,
+                tool_name=tool_name,
+            )
+            tool_args = dict(tool_args)
+            result = await run_before_hooks(self.hooks, "before_tool", tool_ctx, tool, tool_args)
+            if result is None:
+                try:
+                    if isinstance(tool, FunctionTool):
+                        result = await tool.execute(_tool_context=tool_ctx, **tool_args)
+                    else:
+                        result = await tool.execute(**tool_args)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    error_msg = f"Error executing tool {tool_name}: {str(e)}"
+                    logger.error(error_msg)
+                    result = {"error": error_msg}
+                else:
+                    logger.info(f"Tool {tool_name} executed successfully")
+            result = await run_after_hooks(self.hooks, "after_tool", tool_ctx, tool, tool_args, result)
             return tool_name, tool_id, result
 
         if self.parallel_tool_calls and len(tool_calls) > 1:

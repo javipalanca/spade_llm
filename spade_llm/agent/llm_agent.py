@@ -58,6 +58,7 @@ class LLMAgent(Agent):
         max_tool_iterations: int = 20,
         concurrent_conversations: bool = True,
         parallel_tool_calls: bool = True,
+        hooks: Optional[List[Any]] = None,
         verify_security: bool = False,
         **kwargs,
     ):
@@ -99,6 +100,8 @@ class LLMAgent(Agent):
             concurrent_conversations: Process different conversations at the same time
                 (messages of one conversation are still processed in order).
             parallel_tool_calls: Execute the tool calls of one LLM turn concurrently.
+            hooks: Objects with ``before_*``/``after_*`` methods called around each message,
+                LLM call and tool call (see :class:`spade_llm.hooks.AgentHooks`).
             verify_security: Whether to verify security certificates
             **kwargs: Other arguments of ``spade.agent.Agent`` (e.g. ``port``).
         """
@@ -191,7 +194,9 @@ class LLMAgent(Agent):
             max_tool_iterations=max_tool_iterations,
             concurrent_conversations=concurrent_conversations,
             parallel_tool_calls=parallel_tool_calls,
+            hooks=hooks,
         )
+        self.hooks = self.llm_behaviour.hooks
 
     async def setup(self):
         """Set up the agent with LLM behaviour and MCP tools."""
@@ -317,6 +322,10 @@ class LLMAgent(Agent):
             List of tools
         """
         return self.tools
+
+    def add_hook(self, hook: Any) -> None:
+        """Add a hook (see :class:`spade_llm.hooks.AgentHooks`); it runs after the existing ones."""
+        self.hooks.append(hook)
 
     def add_input_guardrail(self, guardrail: InputGuardrail):
         """
