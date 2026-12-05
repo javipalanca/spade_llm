@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Extension for SPADE to integrate Large Language Models in agents"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.11, <3.13"
+requires-python = ">=3.11, <3.15"
 authors = [
     { name = "Javier Palanca Cámara", email = "jpalanca@dsic.upv.es" },
 ]
@@ -29,18 +29,21 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Internet :: XMPP",
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "spade>=4.0.0",
-    "litellm>=1.0.0,<=1.78.5",
-    "mcp>=1.8.0",
+    "spade>=4.2.0",
+    # >=1.81: Gemini thought signatures. 1.82.7/1.82.8: compromised releases (March 2026).
+    "litellm>=1.81.0,!=1.82.7,!=1.82.8",
+    # 1.x and 2.x are supported; older 1.x releases do not import with current pydantic
+    "mcp>=1.21.2",
     "aiosqlite>=0.17.0",
     "aiofiles>=23.0.0",
-    "pyjabber>=0.4.1",
 ]
 
 [project.optional-dependencies]
@@ -91,13 +94,14 @@ packages = ["spade_llm"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
 ]
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]
@@ -108,9 +112,3 @@ source = ["spade_llm"]
 
 [tool.coverage.report]
 show_missing = true
-
-[tool.uv]
-# temporary fix until SPADE bumps jinja2 version
-override-dependencies = [
-    "jinja2>=3.1.2",
-]

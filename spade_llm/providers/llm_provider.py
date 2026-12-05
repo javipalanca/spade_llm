@@ -13,6 +13,44 @@ from .base_provider import BaseLLMProvider
 logger = logging.getLogger("spade_llm.providers")
 
 
+def _assistant_message_to_dict(message: Any) -> Dict[str, Any]:
+    """
+    Convert an assistant message with tool calls returned by LiteLLM into a context message.
+
+    Besides the tool calls it keeps the text and the provider-specific data the model
+    needs to see again in the next turn: Gemini thought signatures
+    (``provider_specific_fields``) and Anthropic thinking blocks.
+    """
+    tool_calls = []
+    for tc in message.tool_calls or []:
+        arguments = tc.function.arguments
+        if not isinstance(arguments, str):
+            arguments = json.dumps(arguments)
+        function: Dict[str, Any] = {"name": tc.function.name, "arguments": arguments}
+        function_fields = getattr(tc.function, "provider_specific_fields", None)
+        if isinstance(function_fields, dict) and function_fields:
+            function["provider_specific_fields"] = function_fields
+        entry: Dict[str, Any] = {"id": tc.id, "type": "function", "function": function}
+        fields = getattr(tc, "provider_specific_fields", None)
+        if isinstance(fields, dict) and fields:
+            entry["provider_specific_fields"] = fields
+        tool_calls.append(entry)
+
+    content = getattr(message, "content", None)
+    result: Dict[str, Any] = {
+        "role": "assistant",
+        "content": content if isinstance(content, str) and content else None,
+        "tool_calls": tool_calls,
+    }
+    thinking_blocks = getattr(message, "thinking_blocks", None)
+    if isinstance(thinking_blocks, list) and thinking_blocks:
+        result["thinking_blocks"] = thinking_blocks
+    fields = getattr(message, "provider_specific_fields", None)
+    if isinstance(fields, dict) and fields:
+        result["provider_specific_fields"] = fields
+    return result
+
+
 class LLMProvider(BaseLLMProvider):
     """
     Unified provider for different LLM services with a consistent interface using LiteLLM.
@@ -57,7 +95,11 @@ class LLMProvider(BaseLLMProvider):
             logger.info(f"Using custom base URL: {self.base_url}")
 
     def _build_completion_kwargs(
-        self, context: ContextManager, messages: Sequence[Any], tools: Optional[List[Dict[str, Any]]] = None
+        self,
+        context: ContextManager,
+        messages: Sequence[Any],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        conversation_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Build kwargs for LiteLLM completion call."""
         kwargs = {
@@ -82,7 +124,7 @@ class LLMProvider(BaseLLMProvider):
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
 
-        metadata = context.get_tracing_metadata()
+        metadata = context.get_tracing_metadata(conversation_id)
         kwargs["metadata"] = {
             "session_id": metadata.get("conversation_id"),
             "tags": [x for x in [metadata.get("sender_id"), metadata.get("receiver_id")] if x],
@@ -110,6 +152,8 @@ class LLMProvider(BaseLLMProvider):
             - 'text': The text response (None if there are tool calls or structured output)
             - 'tool_calls': List of tool calls (empty if there are none)
             - 'structured': Parsed Pydantic model instance (None if no output_schema)
+            - 'assistant_message': With tool calls, the assistant message to add to the
+              context as returned by the model (text, thought signatures, thinking blocks)
         """
         prompt = context.get_prompt(conversation_id)
         logger.info(f"Sending prompt to {self.model}")
@@ -123,7 +167,7 @@ class LLMProvider(BaseLLMProvider):
 
         try:
             # Build base completion kwargs
-            completion_kwargs = self._build_completion_kwargs(context, prompt, formatted_tools)
+            completion_kwargs = self._build_completion_kwargs(context, prompt, formatted_tools, conversation_id)
 
             # Add response_format for structured output if provided and no tools
             use_parse_api = output_schema is not None and not formatted_tools
@@ -185,6 +229,7 @@ class LLMProvider(BaseLLMProvider):
                     logger.debug(f"Tool call: {tool_call}")
 
                 result["tool_calls"] = tool_calls
+                result["assistant_message"] = _assistant_message_to_dict(message)
             else:
                 content = message.content or ""
                 if content:

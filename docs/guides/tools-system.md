@@ -77,6 +77,27 @@ agent = LLMAgent(
 
 When the LLM needs weather information, it will **automatically detect the need** and call the tool.
 
+### Parallel tool calls and limits
+
+When the LLM asks for several tools in the same turn, they are **executed concurrently**
+and their results are added to the conversation in the order the LLM requested them.
+A tool that fails (or does not exist) returns `{"error": ...}` to the LLM instead of
+breaking the conversation.
+
+```python
+agent = LLMAgent(
+    jid="assistant@example.com",
+    password="password",
+    provider=provider,
+    tools=[weather_tool, news_tool],
+    parallel_tool_calls=True,  # default; False runs the calls one after another
+    max_tool_iterations=20,    # LLM turns with tool calls before a final answer is forced
+)
+```
+
+Set `parallel_tool_calls=False` if your tools must not run at the same time (for
+example, if they share a resource that is not safe for concurrent use).
+
 ## Common Tool Categories
 
 ### **🌐 API Integration**

@@ -22,7 +22,13 @@ LLMAgent(
     max_interactions_per_conversation: Optional[int] = None,
     on_conversation_end: Optional[Callable[[str, str], None]] = None,
     output_schema: Optional[Type[BaseModel]] = None,
-    verify_security: bool = False
+    soft_timeout: Optional[float] = None,
+    hard_timeout: Optional[float] = None,
+    max_tool_iterations: int = 20,
+    concurrent_conversations: bool = True,
+    parallel_tool_calls: bool = True,
+    verify_security: bool = False,
+    **kwargs  # other arguments of spade.agent.Agent, e.g. port
 )
 ```
 
@@ -39,7 +45,13 @@ LLMAgent(
 - `max_interactions_per_conversation` - Conversation length limit
 - `on_conversation_end` - Callback when conversation ends
 - `output_schema` - Optional Pydantic `BaseModel` class for [structured output](../../guides/structured-output.md). The agent will generate responses conforming to this schema.
+- `soft_timeout` - Seconds after which the tool loop stops and the LLM answers with what it has
+- `hard_timeout` - Seconds after which the processing of a message is cancelled
+- `max_tool_iterations` - LLM turns with tool calls per message before a final answer is forced
+- `concurrent_conversations` - Process different conversations at the same time (messages of one conversation stay in order); see [Concurrent Conversations](../../guides/conversations.md#concurrent-conversations)
+- `parallel_tool_calls` - Run the tool calls of one LLM turn concurrently
 - `verify_security` - Enable SSL verification
+- `**kwargs` - Other arguments of `spade.agent.Agent` (e.g. `port`)
 
 ### Methods
 
@@ -112,7 +124,8 @@ ChatAgent(
     on_message_sent: Optional[Callable[[str, str], None]] = None,
     on_message_received: Optional[Callable[[str, str], None]] = None,
     verbose: bool = False,
-    verify_security: bool = False
+    verify_security: bool = False,
+    **kwargs  # other arguments of spade.agent.Agent, e.g. port
 )
 ```
 
@@ -142,7 +155,7 @@ Send message asynchronously.
 await chat_agent.send_message_async("Hello!")
 ```
 
-#### wait_for_response(timeout: float = 10.0) -> bool
+#### wait_for_response(timeout: float = 120.0) -> bool
 
 Wait for response from target agent.
 
@@ -252,7 +265,7 @@ await agent.start()  # Initialize and connect
 ### Stopping Agents
 
 ```python
-await agent.stop()  # Cleanup and disconnect
+await agent.stop()  # Cleanup and disconnect (also closes the agent's MCP connections)
 ```
 
 ### Running with SPADE

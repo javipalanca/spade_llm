@@ -305,14 +305,15 @@ class AgentBaseMemory:
         # This is a compatibility method for non-async contexts
         import asyncio
 
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            # If we're in an async context, we can't use run_until_complete
-            # Return a simple format instead
-            summary = "My memories:\n"
-            for memory in memories:
-                summary += f"- {memory.content}\n"
-            return summary.strip()
-        else:
-            # If we're not in an async context, we can use run_until_complete
-            return loop.run_until_complete(self.format_for_context(memories))
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            # Not in an async context: run the async formatter in a new event loop
+            return asyncio.run(self.format_for_context(memories))
+
+        # In an async context we cannot wait for a coroutine here:
+        # return a simple format instead
+        summary = "My memories:\n"
+        for memory in memories:
+            summary += f"- {memory.content}\n"
+        return summary.strip()

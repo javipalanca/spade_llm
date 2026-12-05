@@ -346,7 +346,8 @@ stdio_config = StdioServerConfig(
         "LOG_LEVEL": "INFO"
     },
     cache_tools=True,
-    working_directory="/path/to/server"
+    cwd="/path/to/server",
+    read_timeout_seconds=60.0,  # Max seconds to wait for each response (e.g. a tool call)
 )
 
 # SSE Server with authentication (deprecated - use Streamable HTTP instead)
@@ -374,6 +375,37 @@ streamable_config = StreamableHttpServerConfig(
     cache_tools=True
 )
 ```
+
+### Connections
+
+By default (`persistent=True`) an agent opens **one connection per MCP server** the
+first time it is used, shares it between all the tools of that server and keeps it
+open until the agent stops (`await agent.stop()` closes it):
+
+- a STDIO server is started only once, not once per tool call;
+- servers with state (a browser session, a database transaction, a counter...)
+  keep it between calls;
+- several tool calls can run on the same connection at the same time;
+- if the server dies or closes the connection, the call in progress fails and the
+  next one opens a new connection.
+
+Set `persistent=False` to open and close a connection for every call (the
+behaviour of spade_llm 0.3.0):
+
+```python
+stateless_config = StdioServerConfig(
+    name="OneShot",
+    command="python",
+    args=["my_mcp_server.py"],
+    persistent=False,
+)
+```
+
+When you use `get_mcp_server_tools()` directly (without an `LLMAgent`), the tools of a
+server share one `MCPSession` (`tool.session`); close it with
+`await tool.session.close()` when you are done.
+
+Both MCP Python SDK lines are supported: `mcp` 1.x (from 1.21.2) and 2.x.
 
 ### Agent Configuration
 

@@ -24,6 +24,15 @@ class MCPServerConfig(abc.ABC):
     If False, tools will be fetched each time they are needed.
     """
 
+    persistent: bool = True
+    """Whether to keep one connection to the server open and reuse it.
+
+    If True, the connection is opened on first use and kept until the agent stops
+    (servers with state, such as a browser or a database session, keep it between
+    calls; a stdio server is started only once). If False, every call opens and
+    closes its own connection.
+    """
+
 
 @dataclass
 class StdioServerConfig(MCPServerConfig):
@@ -51,8 +60,8 @@ class StdioServerConfig(MCPServerConfig):
     encoding_error_handler: str = "strict"
     """Error handler for encoding issues."""
 
-    read_timeout_seconds: float = 5.0
-    """Timeout for read operations in seconds."""
+    read_timeout_seconds: float = 60.0
+    """Timeout in seconds to wait for each response of the server (e.g. a tool call)."""
 
     def __post_init__(self):
         """Validate required fields after initialization."""

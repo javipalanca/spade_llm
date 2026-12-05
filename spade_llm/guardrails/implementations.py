@@ -1,6 +1,7 @@
 """Concrete implementations of guardrails."""
 
 import asyncio
+import inspect
 import json
 import re
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
@@ -209,10 +210,12 @@ class CustomFunctionGuardrail(InputGuardrail):
 
     async def check(self, content: str, context: Dict[str, Any]) -> GuardrailResult:
         """Execute the custom check function."""
-        if asyncio.iscoroutinefunction(self.check_function):
+        if inspect.iscoroutinefunction(self.check_function):
             result = await self.check_function(content, context)
         else:
             result = await asyncio.to_thread(self.check_function, content, context)
+            if inspect.isawaitable(result):
+                result = await result
 
         # Apply custom message if blocking and not already set
         if result.action == GuardrailAction.BLOCK and self.blocked_message and not result.custom_message:

@@ -53,17 +53,13 @@ class TestRetrievalBehaviourInitialization:
 
     def test_init_minimal(self, mock_retriever):
         """Test initialization with minimal parameters."""
-        from collections import deque
-
         behaviour = RetrievalBehaviour(retriever=mock_retriever)
 
         assert behaviour.retriever == mock_retriever
         assert behaviour.reply_to is None
         assert behaviour.default_k == 4
         assert behaviour.on_retrieval_complete is None
-        assert isinstance(behaviour._processed_messages, deque)
-        assert len(behaviour._processed_messages) == 0
-        assert behaviour._processed_messages.maxlen == 1000  # Check max size is set
+        assert not hasattr(behaviour, "_processed_messages")
 
     def test_init_full_parameters(self, mock_retriever):
         """Test initialization with all parameters."""
@@ -177,22 +173,21 @@ class TestRetrievalBehaviourRun:
         assert len(mock_retriever.retrieve_calls) == 0
 
     @pytest.mark.asyncio
-    async def test_run_duplicate_message(self, mock_retriever, mock_message):
-        """Test that duplicate messages are skipped."""
+    async def test_run_messages_with_same_id_are_all_processed(self, mock_retriever, mock_message):
+        """Regression: Message.id is id(self), which Python reuses, so it cannot identify messages.
+
+        Messages whose id matched an earlier one were dropped; every message must be answered.
+        """
         behaviour = RetrievalBehaviour(retriever=mock_retriever)
         behaviour.receive = AsyncMock(return_value=mock_message)
         behaviour.send = AsyncMock()
 
-        # Process message first time
         await behaviour.run()
         first_call_count = len(mock_retriever.retrieve_calls)
-
-        # Try to process same message again
         await behaviour.run()
-        second_call_count = len(mock_retriever.retrieve_calls)
 
-        # Should not process duplicate
-        assert second_call_count == first_call_count
+        assert len(mock_retriever.retrieve_calls) == 2 * first_call_count
+        assert behaviour.send.call_count == 2
 
     @pytest.mark.asyncio
     async def test_run_successful_retrieval(self, mock_retriever, mock_message):
@@ -579,8 +574,8 @@ class TestRetrievalBehaviourEdgeCases:
     """Test edge cases and boundary conditions."""
 
     @pytest.mark.asyncio
-    async def test_processed_messages_deque_limits_size(self, mock_retriever):
-        """Test that processed messages deque prevents memory leak."""
+    async def test_many_messages_are_all_answered(self, mock_retriever):
+        """Every message is answered, however many arrive (no per-message state is kept)."""
         behaviour = RetrievalBehaviour(retriever=mock_retriever)
         behaviour.send = AsyncMock()
 
@@ -595,12 +590,7 @@ class TestRetrievalBehaviourEdgeCases:
             behaviour.receive = AsyncMock(return_value=msg)
             await behaviour.run()
 
-        # Should only keep last 1000 messages
-        assert len(behaviour._processed_messages) == 1000
-        # Most recent message should be in deque
-        assert "msg_1499" in behaviour._processed_messages
-        # Oldest messages should be evicted
-        assert "msg_0" not in behaviour._processed_messages
+        assert behaviour.send.call_count == 1500
 
     @pytest.mark.asyncio
     async def test_run_with_zero_results(self, mock_retriever, mock_message):

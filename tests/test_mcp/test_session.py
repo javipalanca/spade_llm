@@ -11,7 +11,7 @@ from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters
 
 from spade_llm.mcp.config import SseServerConfig, StdioServerConfig
-from spade_llm.mcp.session import MCPSession, create_mcp_session, create_stdio_params
+from spade_llm.mcp.session import MCP_V2, MCPSession, create_mcp_session, create_stdio_params
 
 
 class TestCreateStdioParams:
@@ -149,8 +149,9 @@ class TestCreateMCPSession:
 
         @asynccontextmanager
         async def mock_client_session(read_stream, write_stream, read_timeout_seconds):
-            # Verify timeout is converted correctly
-            assert read_timeout_seconds == timedelta(seconds=15.0)
+            # Verify timeout is converted correctly (seconds in mcp 2.x, timedelta in 1.x)
+            expected = 15.0 if MCP_V2 else timedelta(seconds=15.0)
+            assert read_timeout_seconds == expected
             yield Mock(spec=ClientSession)
 
         with patch("spade_llm.mcp.session.stdio_client", mock_stdio_client):

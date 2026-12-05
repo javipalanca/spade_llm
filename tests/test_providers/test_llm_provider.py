@@ -532,3 +532,77 @@ class TestIntegration:
             assert len(tool_calls) == 1
             assert tool_calls[0]["name"] == "get_weather"
             assert tool_calls[0]["arguments"] == {"location": "Paris"}
+
+
+class TestAssistantMessageWithToolCalls:
+    """The assistant message keeps what the model needs to see again (issue #20)."""
+
+    def _response(self, message):
+        from litellm import ModelResponse
+
+        return ModelResponse(choices=[{"message": message}])
+
+    @pytest.mark.asyncio
+    @patch("spade_llm.providers.llm_provider.litellm.acompletion")
+    async def test_thought_signatures_and_thinking_blocks_are_kept(self, mock_acompletion):
+        mock_acompletion.return_value = self._response(
+            {
+                "role": "assistant",
+                "content": "Let me look it up.",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "search", "arguments": '{"q": "spade"}'},
+                        "provider_specific_fields": {"thought_signature": "c2lnbmF0dXJl"},
+                    }
+                ],
+                "thinking_blocks": [{"type": "thinking", "thinking": "hmm", "signature": "abc"}],
+            }
+        )
+        provider = LLMProvider(model="gemini/gemini-3-pro")
+        context = ContextManager()
+        context.add_message_dict({"role": "user", "content": "hi"}, "conv")
+
+        result = await provider.get_llm_response(context, conversation_id="conv")
+
+        assert result["tool_calls"] == [{"id": "call_1", "name": "search", "arguments": {"q": "spade"}}]
+        message = result["assistant_message"]
+        assert message["role"] == "assistant"
+        assert message["content"] == "Let me look it up."
+        assert message["tool_calls"][0]["function"] == {"name": "search", "arguments": '{"q": "spade"}'}
+        assert message["tool_calls"][0]["provider_specific_fields"] == {"thought_signature": "c2lnbmF0dXJl"}
+        assert message["thinking_blocks"] == [{"type": "thinking", "thinking": "hmm", "signature": "abc"}]
+
+    @pytest.mark.asyncio
+    @patch("spade_llm.providers.llm_provider.litellm.acompletion")
+    async def test_plain_tool_call_has_no_provider_fields(self, mock_acompletion):
+        mock_acompletion.return_value = self._response(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{"id": "c", "type": "function", "function": {"name": "f", "arguments": "{}"}}],
+            }
+        )
+        provider = LLMProvider(model="openai/gpt-4o")
+        result = await provider.get_llm_response(ContextManager(), conversation_id="conv")
+
+        message = result["assistant_message"]
+        assert message == {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "c", "type": "function", "function": {"name": "f", "arguments": "{}"}}],
+        }
+
+    @pytest.mark.asyncio
+    @patch("spade_llm.providers.llm_provider.litellm.acompletion")
+    async def test_tracing_metadata_uses_the_requested_conversation(self, mock_acompletion):
+        mock_acompletion.return_value = self._response({"role": "assistant", "content": "ok"})
+        provider = LLMProvider(model="openai/gpt-4o")
+        context = ContextManager()
+        context.add_message_dict({"role": "user", "content": "a"}, "conv-a")
+        context.add_message_dict({"role": "user", "content": "b"}, "conv-b")  # the "current" one
+
+        await provider.get_llm_response(context, conversation_id="conv-a")
+
+        assert mock_acompletion.call_args.kwargs["metadata"]["session_id"] == "conv-a"

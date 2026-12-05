@@ -3,7 +3,6 @@
 import json
 import logging
 import time
-from collections import deque
 from typing import Any, Callable, Dict, List, Optional
 
 from spade.behaviour import CyclicBehaviour
@@ -65,9 +64,6 @@ class RetrievalBehaviour(CyclicBehaviour):
         self.default_k = default_k
         self.on_retrieval_complete = on_retrieval_complete
 
-        # Track processed messages to avoid duplicates (with max size to prevent memory leak)
-        self._processed_messages: deque = deque(maxlen=1000)
-
         # Statistics tracking
         self._stats: RetrievalStats = {
             "total_queries": 0,
@@ -90,13 +86,6 @@ class RetrievalBehaviour(CyclicBehaviour):
         if not msg:
             return
 
-        # Check if we've already processed this message
-        if msg.id in self._processed_messages:
-            logger.debug(f"Skipping already processed message {msg.id}")
-            return
-
-        # Mark message as processed
-        self._processed_messages.append(msg.id)
         logger.debug(f"RetrievalBehaviour received message: {msg}")
 
         # Extract query and parameters from message

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from ..tools import LLMTool
+from ..utils.conversation_utils import get_current_conversation_id
 
 logger = logging.getLogger("spade_llm.memory.interaction")
 
@@ -210,7 +211,11 @@ class AgentMemoryTool(LLMTool):
 
         # This is a placeholder - the actual conversation_id should be injected
         # by the calling context in LLMBehaviour
-        conversation_id = getattr(self, "_current_conversation_id", "unknown_conversation")
+        # The conversation processed by the current task (each conversation runs in
+        # its own task); set_conversation_id() is the fallback outside an LLMBehaviour.
+        conversation_id = (
+            get_current_conversation_id() or getattr(self, "_current_conversation_id", None) or "unknown_conversation"
+        )
 
         return self.interaction_memory.add_information(conversation_id, information)
 

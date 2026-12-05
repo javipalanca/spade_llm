@@ -25,7 +25,9 @@ async def get_mcp_server_tools(server_config: MCPServerConfig) -> List[LLMTool]:
     """Get all tools from an MCP server as SPADE_LLM tools.
 
     This function connects to an MCP server, retrieves all available tools,
-    and converts them to SPADE_LLM-compatible tool objects.
+    and converts them to SPADE_LLM-compatible tool objects. The tools share one
+    :class:`MCPSession` (``tool.session``); with ``persistent`` configs, close it
+    with ``await tool.session.close()`` when done (LLMAgent does it on stop).
 
     Args:
         server_config: Configuration for the MCP server.
@@ -45,14 +47,15 @@ async def get_mcp_server_tools(server_config: MCPServerConfig) -> List[LLMTool]:
 
         # Create appropriate adapters based on the server type
         if isinstance(server_config, StdioServerConfig):
-            return [StdioMCPToolAdapter(server_config, tool) for tool in tools]
+            return [StdioMCPToolAdapter(server_config, tool, session) for tool in tools]
         elif isinstance(server_config, SseServerConfig):
-            return [SseMCPToolAdapter(server_config, tool) for tool in tools]
+            return [SseMCPToolAdapter(server_config, tool, session) for tool in tools]
         elif isinstance(server_config, StreamableHttpServerConfig):
-            return [StreamableHttpMCPToolAdapter(server_config, tool) for tool in tools]
+            return [StreamableHttpMCPToolAdapter(server_config, tool, session) for tool in tools]
         else:
             raise ValueError(f"Unsupported server configuration type: {type(server_config)}")
     except Exception as e:
+        await session.close()
         logger.error(f"Error getting tools from MCP server {server_config.name}: {e}")
         raise RuntimeError(f"Failed to get tools from MCP server: {e}") from e
 
@@ -83,19 +86,21 @@ async def get_mcp_tool(server_config: MCPServerConfig, tool_name: str) -> Option
         # Find the specified tool
         tool = next((t for t in tools if t.name == tool_name), None)
         if tool is None:
+            await session.close()
             logger.warning(f"Tool '{tool_name}' not found on MCP server {server_config.name}")
             return None
 
         # Create appropriate adapter based on the server type
         if isinstance(server_config, StdioServerConfig):
-            return StdioMCPToolAdapter(server_config, tool)
+            return StdioMCPToolAdapter(server_config, tool, session)
         elif isinstance(server_config, SseServerConfig):
-            return SseMCPToolAdapter(server_config, tool)
+            return SseMCPToolAdapter(server_config, tool, session)
         elif isinstance(server_config, StreamableHttpServerConfig):
-            return StreamableHttpMCPToolAdapter(server_config, tool)
+            return StreamableHttpMCPToolAdapter(server_config, tool, session)
         else:
             raise ValueError(f"Unsupported server configuration type: {type(server_config)}")
     except Exception as e:
+        await session.close()
         logger.error(f"Error getting tool '{tool_name}' from MCP server {server_config.name}: {e}")
         raise RuntimeError(f"Failed to get tool from MCP server: {e}") from e
 

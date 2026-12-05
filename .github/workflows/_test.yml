@@ -12,7 +12,7 @@ jobs:
     name: Tests (${{ matrix.python-version }} / ${{ matrix.os }})
     strategy:
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
@@ -24,3 +24,19 @@ jobs:
         run: uv sync --extra dev
       - name: Run tests
         run: uv run pytest
+
+  mcp-1x:
+    # spade_llm supports both mcp 1.x and 2.x (the default install gets 2.x)
+    name: MCP 1.x (3.12 / ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          uv sync --extra dev
+          uv pip install "mcp>=1.21.2,<2"
+      - name: Run MCP tests
+        run: uv run --no-sync pytest tests/test_mcp

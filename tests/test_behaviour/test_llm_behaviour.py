@@ -28,7 +28,9 @@ class TestLLMBehaviourInitialization:
         assert behaviour.on_conversation_end is None
         assert behaviour.tools == []
         assert isinstance(behaviour._active_conversations, dict)
-        assert isinstance(behaviour._processed_messages, set)
+        assert behaviour.max_tool_iterations == 20
+        assert behaviour.concurrent_conversations is True
+        assert behaviour.parallel_tool_calls is True
 
     def test_init_full_parameters(self, mock_llm_provider, context_manager, mock_simple_tool):
         """Test initialization with all parameters."""
@@ -72,25 +74,29 @@ class TestLLMBehaviourMessageProcessing:
 
         # Should return without error when no message
         await behaviour.run()
+        await behaviour.wait_pending()
 
         behaviour.receive.assert_called_once_with(timeout=10)
 
     @pytest.mark.asyncio
-    async def test_run_duplicate_message(self, mock_llm_provider, mock_message):
-        """Test run method skips duplicate messages."""
+    async def test_run_messages_with_same_id_are_all_processed(self, mock_llm_provider, mock_message):
+        """Regression: Message.id is id(self), which Python reuses once a message is freed.
+
+        Messages were skipped when their id matched one already seen, so an agent
+        stopped answering after about 1000 messages. Every message must be processed.
+        """
+        mock_llm_provider.responses = ["first", "second"]
         behaviour = LLMBehaviour(llm_provider=mock_llm_provider)
         behaviour.receive = AsyncMock(return_value=mock_message)
         behaviour.send = AsyncMock()
 
-        # Process message once
         await behaviour.run()
-
-        # Process same message again
+        await behaviour.wait_pending()
         await behaviour.run()
+        await behaviour.wait_pending()
 
-        # Should have been processed only once
-        assert len(behaviour._processed_messages) == 1
-        assert mock_message.id in behaviour._processed_messages
+        assert behaviour.send.call_count == 2
+        assert not hasattr(behaviour, "_processed_messages")
 
     @pytest.mark.asyncio
     async def test_run_basic_message_processing(self, mock_llm_provider, mock_message):
@@ -103,8 +109,10 @@ class TestLLMBehaviourMessageProcessing:
 
         await behaviour.run()
 
+        await behaviour.wait_pending()
+
         # Should have processed the message
-        assert mock_message.id in behaviour._processed_messages
+        behaviour.send.assert_called_once()
 
         # Should have created conversation state
         conv_id = mock_message.thread or f"{mock_message.sender}_{mock_message.to}"
@@ -124,6 +132,8 @@ class TestLLMBehaviourMessageProcessing:
 
         await behaviour.run()
 
+        await behaviour.wait_pending()
+
         # Should send to reply_to address
         behaviour.send.assert_called_once()
         sent_message = behaviour.send.call_args[0][0]
@@ -141,6 +151,8 @@ class TestLLMBehaviourMessageProcessing:
         behaviour.send = AsyncMock()
 
         await behaviour.run()
+
+        await behaviour.wait_pending()
 
         # Should send to routed address
         behaviour.send.assert_called_once()
@@ -163,6 +175,8 @@ class TestLLMBehaviourMessageProcessing:
         behaviour.send = AsyncMock()
 
         await behaviour.run()
+
+        await behaviour.wait_pending()
 
         # Should send to both recipients
         assert behaviour.send.call_count == 2
@@ -190,6 +204,8 @@ class TestLLMBehaviourConversationManagement:
 
         await behaviour.run()
 
+        await behaviour.wait_pending()
+
         conv_id = mock_message.thread or f"{mock_message.sender}_{mock_message.to}"
         conversation = behaviour._active_conversations[conv_id]
 
@@ -208,6 +224,8 @@ class TestLLMBehaviourConversationManagement:
         behaviour.send = AsyncMock()
 
         await behaviour.run()
+
+        await behaviour.wait_pending()
 
         # Should have terminated conversation
         conv_id = mock_message.thread or f"{mock_message.sender}_{mock_message.to}"
@@ -231,6 +249,8 @@ class TestLLMBehaviourConversationManagement:
         }
 
         await behaviour.run()
+
+        await behaviour.wait_pending()
 
         # Should not have sent any message
         behaviour.send.assert_not_called()
@@ -309,6 +329,8 @@ class TestLLMBehaviourToolCalling:
 
         await behaviour.run()
 
+        await behaviour.wait_pending()
+
         # Should have processed tool call and sent final response
         behaviour.send.assert_called_once()
         sent_message = behaviour.send.call_args[0][0]
@@ -334,6 +356,8 @@ class TestLLMBehaviourToolCalling:
 
         await behaviour.run()
 
+        await behaviour.wait_pending()
+
         # Should still send response despite tool error
         behaviour.send.assert_called_once()
 
@@ -357,6 +381,8 @@ class TestLLMBehaviourToolCalling:
         behaviour.send = AsyncMock()
 
         await behaviour.run()
+
+        await behaviour.wait_pending()
 
         # Should still complete and send response
         behaviour.send.assert_called_once()
@@ -389,6 +415,8 @@ class TestLLMBehaviourToolCalling:
 
         await behaviour.run()
 
+        await behaviour.wait_pending()
+
         # Should complete successfully
         behaviour.send.assert_called_once()
 
@@ -415,6 +443,8 @@ class TestLLMBehaviourToolCalling:
         behaviour.send = AsyncMock()
 
         await behaviour.run()
+
+        await behaviour.wait_pending()
 
         # Should eventually complete with forced response
         behaviour.send.assert_called_once()
@@ -456,6 +486,8 @@ class TestLLMBehaviourErrorHandling:
 
         await behaviour.run()
 
+        await behaviour.wait_pending()
+
         # Should send error message
         behaviour.send.assert_called_once()
         sent_message = behaviour.send.call_args[0][0]
@@ -475,6 +507,7 @@ class TestLLMBehaviourErrorHandling:
 
         # Should not raise exception, just log error
         await behaviour.run()
+        await behaviour.wait_pending()
 
         # Send should have been attempted
         behaviour.send.assert_called_once()
@@ -489,6 +522,8 @@ class TestLLMBehaviourErrorHandling:
         behaviour.send = AsyncMock()
 
         await behaviour.run()
+
+        await behaviour.wait_pending()
 
         # Should send fallback message (empty string is falsy, so fallback is used)
         behaviour.send.assert_called_once()
@@ -505,6 +540,8 @@ class TestLLMBehaviourErrorHandling:
         behaviour.send = AsyncMock()
 
         await behaviour.run()
+
+        await behaviour.wait_pending()
 
         # Should send fallback message
         behaviour.send.assert_called_once()
@@ -540,6 +577,8 @@ class TestLLMBehaviourEdgeCases:
 
         await behaviour.run()
 
+        await behaviour.wait_pending()
+
         # Should create conversation ID from sender_receiver_uuid format
         assert any(key.startswith("sender_receiver_") for key in behaviour._active_conversations)
 
@@ -566,6 +605,8 @@ class TestLLMBehaviourEdgeCases:
         behaviour.send = AsyncMock()
 
         await behaviour.run()
+
+        await behaviour.wait_pending()
 
         # Should still process successfully
         behaviour.send.assert_called_once()
@@ -599,9 +640,9 @@ class TestLLMBehaviourEdgeCases:
         for msg in messages:
             behaviour.receive = AsyncMock(return_value=msg)
             await behaviour.run()
+            await behaviour.wait_pending()
 
         # All messages should have been processed
-        assert len(behaviour._processed_messages) == 5
         assert behaviour.send.call_count == 5
 
         # Conversation should have correct interaction count
