@@ -9,6 +9,8 @@ from spade.agent import Agent
 from spade.behaviour import CyclicBehaviour
 from spade.message import Message
 
+from ..tracing import inject_trace_context
+
 logger = logging.getLogger("spade_llm.agent.chat")
 
 
@@ -33,6 +35,7 @@ class ChatAgent(Agent):
                 msg.body = message_to_send
                 msg.set_metadata("performative", "request")
                 msg.set_metadata("message_type", "llm")  # Mark as LLM-targeted message
+                inject_trace_context(msg)
 
                 # Log if verbose mode is enabled
                 verbose = self.get("verbose")
@@ -148,6 +151,7 @@ class ChatAgent(Agent):
         msg.body = message
         msg.set_metadata("performative", "request")
         msg.set_metadata("message_type", "llm")  # Mark as LLM-targeted message
+        inject_trace_context(msg)
 
         if self.verbose:
             logger.info(f"ChatAgent sending: '{message}' to {self.target_agent_jid}")

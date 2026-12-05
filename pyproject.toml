@@ -53,13 +53,17 @@ langchain = [
 chroma = [
     "chromadb>=1.5.5",
 ]
+otel = [
+    "opentelemetry-api>=1.27.0",
+]
 dev = [
     "pytest>=7.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
     "pytest-mock>=3.10.0",
     "coverage>=7.0.0",
-    "spade_llm[chroma,langchain,docs]",
+    "opentelemetry-sdk>=1.27.0",
+    "spade_llm[chroma,langchain,docs,otel]",
 ]
 docs = [
     "mkdocs>=1.5.0",

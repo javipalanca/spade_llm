@@ -27,6 +27,8 @@ from ..routing import RoutingFunction, RoutingResponse
 from ..structured_output import ReadyForStructuredOutputTool
 from ..tools import LLMTool
 from ..tools.function_tool import FunctionTool, ToolContext
+from ..tracing import extract_trace_context, inject_trace_context, provider_name, set_attributes, set_error, start_span
+from ..usage import Usage
 from ..utils import generate_conversation_id
 from ..utils.conversation_utils import _current_conversation_id, get_current_conversation_id
 
@@ -167,6 +169,10 @@ class LLMBehaviour(CyclicBehaviour):
         # Per-conversation state for hooks and tools (CallbackContext.state)
         self._conversation_states: Dict[str, Dict[str, Any]] = {}
 
+        # Token usage and cost, per conversation and in total
+        self._usage: Dict[str, Usage] = {}
+        self._total_usage = Usage()
+
         # Track active conversations
         self._active_conversations: Dict[str, Dict[str, Any]] = {}
 
@@ -232,7 +238,19 @@ class LLMBehaviour(CyclicBehaviour):
         token = _current_conversation_id.set(conversation_id)
         try:
             async with lock:
-                await self._process_incoming_message(msg, conversation_id)
+                agent_name = str(self.agent.jid.bare) if getattr(self, "agent", None) else None
+                with start_span(
+                    f"invoke_agent {agent_name}" if agent_name else "invoke_agent",
+                    kind="server",
+                    parent=extract_trace_context(msg),
+                    attributes={
+                        "gen_ai.operation.name": "invoke_agent",
+                        "gen_ai.agent.name": agent_name,
+                        "gen_ai.conversation.id": conversation_id,
+                        "spade_llm.message.sender": str(msg.sender) if msg.sender else None,
+                    },
+                ):
+                    await self._process_incoming_message(msg, conversation_id)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -356,10 +374,52 @@ class LLMBehaviour(CyclicBehaviour):
         request = ModelRequest(tools=list(tools or []), output_schema=output_schema, iteration=iteration)
         response = await run_before_hooks(self.hooks, "before_model", ctx, request)
         if response is None:
-            response = await self.provider.get_llm_response(
-                self.context, request.tools or None, ctx.conversation_id, request.output_schema
-            )
+            model = getattr(self.provider, "model", None)
+            with start_span(
+                f"chat {model}" if model else "chat",
+                kind="client",
+                attributes={
+                    "gen_ai.operation.name": "chat",
+                    "gen_ai.provider.name": provider_name(model),
+                    "gen_ai.request.model": model,
+                    "gen_ai.request.temperature": getattr(self.provider, "temperature", None),
+                    "gen_ai.request.max_tokens": getattr(self.provider, "max_tokens", None),
+                    "gen_ai.conversation.id": ctx.conversation_id,
+                },
+            ) as span:
+                response = await self.provider.get_llm_response(
+                    self.context, request.tools or None, ctx.conversation_id, request.output_schema
+                )
+                usage = response.get("usage") or {}
+                set_attributes(
+                    span,
+                    {
+                        "gen_ai.response.model": response.get("response_model"),
+                        "gen_ai.response.id": response.get("response_id"),
+                        "gen_ai.response.finish_reasons": [response["finish_reason"]]
+                        if response.get("finish_reason")
+                        else None,
+                        "gen_ai.usage.input_tokens": usage.get("input_tokens"),
+                        "gen_ai.usage.output_tokens": usage.get("output_tokens"),
+                    },
+                )
+            self._record_usage(ctx.conversation_id, usage, response.get("cost"))
         return await run_after_hooks(self.hooks, "after_model", ctx, response)
+
+    def _record_usage(self, conversation_id: str, usage: Dict[str, Any], cost: Optional[float]) -> None:
+        self._usage.setdefault(conversation_id, Usage()).add(usage, cost)
+        self._total_usage.add(usage, cost)
+
+    def get_usage(self, conversation_id: Optional[str] = None) -> Usage:
+        """
+        Tokens and cost of the LLM calls of a conversation, or of all conversations.
+
+        Args:
+            conversation_id: The conversation; ``None`` for the total of the behaviour.
+        """
+        if conversation_id is None:
+            return Usage(**self._total_usage.to_dict())
+        return Usage(**self._usage.get(conversation_id, Usage()).to_dict())
 
     async def _process_message_with_llm(
         self, msg: Message, conversation_id: str, ctx: Optional[CallbackContext] = None
@@ -595,22 +655,33 @@ class LLMBehaviour(CyclicBehaviour):
                 tool_name=tool_name,
             )
             tool_args = dict(tool_args)
-            result = await run_before_hooks(self.hooks, "before_tool", tool_ctx, tool, tool_args)
-            if result is None:
-                try:
-                    if isinstance(tool, FunctionTool):
-                        result = await tool.execute(_tool_context=tool_ctx, **tool_args)
+            with start_span(
+                f"execute_tool {tool_name}",
+                attributes={
+                    "gen_ai.operation.name": "execute_tool",
+                    "gen_ai.tool.name": tool_name,
+                    "gen_ai.tool.call.id": tool_id,
+                    "gen_ai.tool.type": "function",
+                    "gen_ai.conversation.id": tool_ctx.conversation_id,
+                },
+            ) as span:
+                result = await run_before_hooks(self.hooks, "before_tool", tool_ctx, tool, tool_args)
+                if result is None:
+                    try:
+                        if isinstance(tool, FunctionTool):
+                            result = await tool.execute(_tool_context=tool_ctx, **tool_args)
+                        else:
+                            result = await tool.execute(**tool_args)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as e:
+                        error_msg = f"Error executing tool {tool_name}: {str(e)}"
+                        logger.error(error_msg)
+                        set_error(span, e)
+                        result = {"error": error_msg}
                     else:
-                        result = await tool.execute(**tool_args)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as e:
-                    error_msg = f"Error executing tool {tool_name}: {str(e)}"
-                    logger.error(error_msg)
-                    result = {"error": error_msg}
-                else:
-                    logger.info(f"Tool {tool_name} executed successfully")
-            result = await run_after_hooks(self.hooks, "after_tool", tool_ctx, tool, tool_args, result)
+                        logger.info(f"Tool {tool_name} executed successfully")
+                result = await run_after_hooks(self.hooks, "after_tool", tool_ctx, tool, tool_args, result)
             return tool_name, tool_id, result
 
         if self.parallel_tool_calls and len(tool_calls) > 1:
@@ -674,6 +745,9 @@ class LLMBehaviour(CyclicBehaviour):
             # Add any metadata
             for key, value in metadata.items():
                 reply.set_metadata(key, value)
+
+            # The receiver continues the trace of this conversation
+            inject_trace_context(reply)
 
             logger.info(f"Sending response to {reply.to} with thread: {reply.thread}")
 

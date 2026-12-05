@@ -7,6 +7,8 @@ from typing import Optional
 from spade.behaviour import OneShotBehaviour
 from spade.message import Message
 
+from ..tracing import inject_trace_context
+
 logger = logging.getLogger("spade_llm.behaviour.human_interaction")
 
 
@@ -65,6 +67,7 @@ class HumanInteractionBehaviour(OneShotBehaviour):
         msg.thread = self.query_id
         msg.set_metadata("type", "human_query")
         msg.set_metadata("query_id", self.query_id)
+        inject_trace_context(msg)
 
         logger.info(f"Sending human query {self.query_id} to {self.human_jid}")
 

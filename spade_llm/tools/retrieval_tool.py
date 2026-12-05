@@ -8,6 +8,7 @@ from spade.behaviour import OneShotBehaviour
 from spade.message import Message
 from spade.template import Template
 
+from ..tracing import inject_trace_context
 from .llm_tool import LLMTool
 
 if TYPE_CHECKING:
@@ -168,6 +169,7 @@ class RetrievalTool(LLMTool):
             msg = Message(to=self.retrieval_agent_jid)
             msg.body = json.dumps(query_data)
             msg.set_metadata("message_type", "retrieval")
+            inject_trace_context(msg)
 
             logger.info(f"Sending retrieval query to {self.retrieval_agent_jid}: '{query}'")
 

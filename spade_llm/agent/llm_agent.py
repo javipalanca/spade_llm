@@ -16,6 +16,7 @@ from ..memory import AgentInteractionMemory, AgentMemoryTool
 from ..providers.base_provider import BaseLLMProvider
 from ..routing import RoutingFunction
 from ..tools import LLMTool
+from ..usage import Usage
 
 logger = logging.getLogger("spade_llm.agent")
 
@@ -322,6 +323,15 @@ class LLMAgent(Agent):
             List of tools
         """
         return self.tools
+
+    def get_usage(self, conversation_id: Optional[str] = None) -> Usage:
+        """
+        Tokens and estimated cost of the LLM calls of a conversation, or of the whole agent.
+
+        Args:
+            conversation_id: The conversation; ``None`` for the total of the agent.
+        """
+        return self.llm_behaviour.get_usage(conversation_id)
 
     def add_hook(self, hook: Any) -> None:
         """Add a hook (see :class:`spade_llm.hooks.AgentHooks`); it runs after the existing ones."""

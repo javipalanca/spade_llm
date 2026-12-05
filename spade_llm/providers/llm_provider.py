@@ -51,6 +51,31 @@ def _assistant_message_to_dict(message: Any) -> Dict[str, Any]:
     return result
 
 
+def _usage_and_cost(response: Any) -> Dict[str, Any]:
+    """Token usage, cost and response details of a LiteLLM response."""
+    info: Dict[str, Any] = {}
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        input_tokens = getattr(usage, "prompt_tokens", None) or 0
+        output_tokens = getattr(usage, "completion_tokens", None) or 0
+        info["usage"] = {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": getattr(usage, "total_tokens", None) or (input_tokens + output_tokens),
+        }
+    try:
+        info["cost"] = litellm.completion_cost(completion_response=response) or 0.0
+    except Exception:  # models without a known price
+        info["cost"] = None
+    info["response_model"] = getattr(response, "model", None)
+    info["response_id"] = getattr(response, "id", None)
+    try:
+        info["finish_reason"] = response.choices[0].finish_reason
+    except (AttributeError, IndexError):
+        info["finish_reason"] = None
+    return info
+
+
 class LLMProvider(BaseLLMProvider):
     """
     Unified provider for different LLM services with a consistent interface using LiteLLM.
@@ -154,6 +179,9 @@ class LLMProvider(BaseLLMProvider):
             - 'structured': Parsed Pydantic model instance (None if no output_schema)
             - 'assistant_message': With tool calls, the assistant message to add to the
               context as returned by the model (text, thought signatures, thinking blocks)
+            - 'usage': ``input_tokens``, ``output_tokens`` and ``total_tokens``
+            - 'cost': Estimated cost in USD (None if the model has no known price)
+            - 'response_model', 'response_id', 'finish_reason': Details of the response
         """
         prompt = context.get_prompt(conversation_id)
         logger.info(f"Sending prompt to {self.model}")
@@ -177,72 +205,78 @@ class LLMProvider(BaseLLMProvider):
 
             # Call LiteLLM async completion
             response = await litellm.acompletion(**completion_kwargs)
-            message = response.choices[0].message
-            result = {"tool_calls": [], "text": None, "structured": None}
-
-            # Handle structured output if using parse API
-            if use_parse_api:
-                # For structured output, LiteLLM may return the parsed object or content
-                if hasattr(message, "parsed") and message.parsed:
-                    result["structured"] = message.parsed
-                    logger.info(f"Successfully parsed structured output: {output_schema.__name__}")
-                elif hasattr(message, "refusal") and message.refusal:
-                    logger.warning(f"Model refused to provide structured output: {message.refusal}")
-                    result["text"] = message.refusal
-                else:
-                    # Try to parse from content if available
-                    content = message.content or ""
-                    if content:
-                        try:
-                            parsed_data = json.loads(content)
-                            result["structured"] = output_schema(**parsed_data)
-                            logger.info(f"Parsed structured output from content: {output_schema.__name__}")
-                        except Exception as e:
-                            logger.warning(f"Failed to parse structured output from content: {e}")
-                            result["text"] = content
-                    else:
-                        result["text"] = content
-                        logger.warning("Structured parsing failed, falling back to text response")
-                return result
-
-            # Process tool calls if present
-            if hasattr(message, "tool_calls") and message.tool_calls:
-                logger.info(f"LLM suggested {len(message.tool_calls)} tool calls")
-
-                tool_calls = []
-                for tc in message.tool_calls:
-                    try:
-                        if isinstance(tc.function.arguments, str):
-                            args = json.loads(tc.function.arguments)
-                        else:
-                            args = tc.function.arguments
-                    except json.JSONDecodeError as e:
-                        logger.error(f"Failed to parse tool arguments: {tc.function.arguments}, error: {e}")
-                        args = {}
-
-                    tool_call = {
-                        "id": tc.id,
-                        "name": tc.function.name,
-                        "arguments": args,
-                    }
-                    tool_calls.append(tool_call)
-                    logger.debug(f"Tool call: {tool_call}")
-
-                result["tool_calls"] = tool_calls
-                result["assistant_message"] = _assistant_message_to_dict(message)
-            else:
-                content = message.content or ""
-                if content:
-                    logger.info(f"Received text response: {content[:100]}...")
-                else:
-                    logger.warning("Received empty response from LLM")
-                result["text"] = content
-
-            return result
+            return self._parse_response(response, output_schema if use_parse_api else None)
 
         except Exception as e:
             logger.error(f"LLM completion error: {e}", exc_info=True)
             raise
+
+    def _parse_response(self, response: Any, output_schema: Optional[Any] = None) -> Dict[str, Any]:
+        """Turn a LiteLLM response into the result of :meth:`get_llm_response`."""
+        use_parse_api = output_schema is not None
+        message = response.choices[0].message
+        result = {"tool_calls": [], "text": None, "structured": None}
+        result.update(_usage_and_cost(response))
+
+        # Handle structured output if using parse API
+        if use_parse_api:
+            # For structured output, LiteLLM may return the parsed object or content
+            if hasattr(message, "parsed") and message.parsed:
+                result["structured"] = message.parsed
+                logger.info(f"Successfully parsed structured output: {output_schema.__name__}")
+            elif hasattr(message, "refusal") and message.refusal:
+                logger.warning(f"Model refused to provide structured output: {message.refusal}")
+                result["text"] = message.refusal
+            else:
+                # Try to parse from content if available
+                content = message.content or ""
+                if content:
+                    try:
+                        parsed_data = json.loads(content)
+                        result["structured"] = output_schema(**parsed_data)
+                        logger.info(f"Parsed structured output from content: {output_schema.__name__}")
+                    except Exception as e:
+                        logger.warning(f"Failed to parse structured output from content: {e}")
+                        result["text"] = content
+                else:
+                    result["text"] = content
+                    logger.warning("Structured parsing failed, falling back to text response")
+            return result
+
+        # Process tool calls if present
+        if hasattr(message, "tool_calls") and message.tool_calls:
+            logger.info(f"LLM suggested {len(message.tool_calls)} tool calls")
+
+            tool_calls = []
+            for tc in message.tool_calls:
+                try:
+                    if isinstance(tc.function.arguments, str):
+                        args = json.loads(tc.function.arguments)
+                    else:
+                        args = tc.function.arguments
+                except json.JSONDecodeError as e:
+                    logger.error(f"Failed to parse tool arguments: {tc.function.arguments}, error: {e}")
+                    args = {}
+
+                tool_call = {
+                    "id": tc.id,
+                    "name": tc.function.name,
+                    "arguments": args,
+                }
+                tool_calls.append(tool_call)
+                logger.debug(f"Tool call: {tool_call}")
+
+            result["tool_calls"] = tool_calls
+            result["assistant_message"] = _assistant_message_to_dict(message)
+        else:
+            content = message.content or ""
+            if content:
+                logger.info(f"Received text response: {content[:100]}...")
+            else:
+                logger.warning("Received empty response from LLM")
+            result["text"] = content
+
+        return result
 
     # Legacy methods that delegate to the main method (for backwards compatibility)
     async def get_response(self, context: ContextManager, tools: Optional[List[LLMTool]] = None) -> Optional[str]:
