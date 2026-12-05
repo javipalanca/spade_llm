@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import itertools
 import json
@@ -52,7 +53,8 @@ class ScriptedProvider(BaseLLMProvider):
       depend on the prompt.
 
     When the script is exhausted, ``default`` is used (a response or a function).
-    The prompts received are kept in :attr:`calls`.
+    The prompts received are kept in :attr:`calls`. When the answer is streamed,
+    the words are given every ``stream_delay`` seconds, like an LLM writing.
 
     Example:
         ```python
@@ -65,9 +67,15 @@ class ScriptedProvider(BaseLLMProvider):
 
     supports_streaming = True
 
-    def __init__(self, responses: Iterable[Response] = (), default: Union[Response, ResponseFactory] = "OK"):
+    def __init__(
+        self,
+        responses: Iterable[Response] = (),
+        default: Union[Response, ResponseFactory] = "OK",
+        stream_delay: float = 0.0,
+    ):
         self._script = list(responses)
         self.default = default
+        self.stream_delay = stream_delay
         self.model = "scripted"
         #: One entry per LLM call: ``{"messages", "tools", "output_schema", "conversation_id"}``
         self.calls: List[Dict[str, Any]] = []
@@ -85,7 +93,9 @@ class ScriptedProvider(BaseLLMProvider):
         return response
 
     @staticmethod
-    def _to_result(response: Response, output_schema: Optional[Any]) -> Dict[str, Any]:
+    def _to_result(
+        response: Response, output_schema: Optional[Any], messages: Optional[List[Dict[str, Any]]] = None
+    ) -> Dict[str, Any]:
         result: Dict[str, Any] = {"text": None, "tool_calls": [], "structured": None}
         if isinstance(response, dict) and "name" in response and "arguments" in response:
             response = [response]
@@ -118,10 +128,16 @@ class ScriptedProvider(BaseLLMProvider):
                     pass
             result["text"] = text
 
-        text = result.get("text") or ""
+        # A rough estimate: one token per word
+        output_tokens = len((result.get("text") or "").split())
+        input_tokens = sum(len(str(m.get("content") or "").split()) for m in messages or [])
         result.setdefault(
             "usage",
-            {"input_tokens": 0, "output_tokens": len(text.split()), "total_tokens": len(text.split())},
+            {
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "total_tokens": input_tokens + output_tokens,
+            },
         )
         return result
 
@@ -142,7 +158,7 @@ class ScriptedProvider(BaseLLMProvider):
             }
         )
         response = await self._next(messages, list(tools or []))
-        result = self._to_result(response, output_schema)
+        result = self._to_result(response, output_schema, messages)
         logger.debug("Scripted response: %s", result)
         return result
 
@@ -160,6 +176,8 @@ class ScriptedProvider(BaseLLMProvider):
         if on_text and text:
             words = text.split(" ")
             for i, word in enumerate(words):
+                if i and self.stream_delay:
+                    await asyncio.sleep(self.stream_delay)
                 chunk = word if i == len(words) - 1 else word + " "
                 value = on_text(chunk)
                 if inspect.isawaitable(value):

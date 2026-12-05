@@ -6,7 +6,7 @@ An LLM agent that translates Spanish text to English. Terminates on non-Spanish 
 Setup:
   1. cp .env.example .env  (fill in LLM_MODEL)
   2. spade run
-  3. python examples/spanish_to_english_translator.py
+  3. python examples/showcases/spanish_to_english_translator.py
 """
 
 import os

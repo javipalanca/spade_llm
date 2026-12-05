@@ -542,3 +542,20 @@ class TestChatAgentEdgeCases:
 
         # Should have sent all messages
         assert agent.send.call_count == 5
+
+
+class TestChatAgentStop:
+    @pytest.mark.asyncio
+    async def test_kill_wakes_up_the_send_behaviour(self):
+        agent = make_agent()
+        behaviour = agent.SendBehaviour()
+        behaviour.set_agent(agent)
+        behaviour.send = AsyncMock()
+
+        task = asyncio.create_task(behaviour.run())
+        await asyncio.sleep(0)
+        behaviour.kill()
+        await asyncio.wait_for(task, 1)
+
+        assert behaviour.is_killed()
+        behaviour.send.assert_not_called()

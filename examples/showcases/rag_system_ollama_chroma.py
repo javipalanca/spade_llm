@@ -7,7 +7,7 @@ Runs standalone (no SPADE server required).
 Setup:
   1. pip install 'spade_llm[chroma]'
   2. cp .env.example .env  (fill in EMBEDDING_MODEL)
-  3. python examples/rag_system_ollama_chroma.py
+  3. python examples/showcases/rag_system_ollama_chroma.py
 """
 
 import asyncio

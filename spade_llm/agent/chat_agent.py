@@ -46,7 +46,15 @@ class ChatAgent(Agent):
 
         async def run(self):
             text = await self.agent._outbox.get()
+            if text is None:  # woken up by kill()
+                return
             await self.agent._deliver(text, self)
+
+        def kill(self, exit_code: Any = None) -> None:
+            super().kill(exit_code)
+            # Wake up the wait for the next message, so the agent stops at once
+            if self.agent is not None:
+                self.agent._outbox.put_nowait(None)
 
     class ReceiveBehaviour(CyclicBehaviour):
         """Receives the answers, stream messages and questions of the target agent."""
