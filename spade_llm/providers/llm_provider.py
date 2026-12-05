@@ -1,8 +1,9 @@
 """Unified LLM provider implementation for SPADE_LLM."""
 
+import inspect
 import json
 import logging
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import litellm
 
@@ -209,6 +210,49 @@ class LLMProvider(BaseLLMProvider):
 
         except Exception as e:
             logger.error(f"LLM completion error: {e}", exc_info=True)
+            raise
+
+    supports_streaming = True
+
+    async def stream_llm_response(
+        self,
+        context: ContextManager,
+        tools: Optional[List[LLMTool]] = None,
+        conversation_id: Optional[str] = None,
+        output_schema: Optional[Any] = None,
+        on_text: Optional[Callable[[str], Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Like :meth:`get_llm_response`, streaming the text of the answer.
+
+        ``on_text`` is called with each piece of text as the model generates it (it can be
+        a coroutine function). The result is the same as :meth:`get_llm_response`. With
+        an ``output_schema`` the response is not streamed.
+        """
+        if output_schema is not None or on_text is None:
+            return await self.get_llm_response(context, tools, conversation_id, output_schema)
+
+        prompt = context.get_prompt(conversation_id)
+        logger.info(f"Streaming prompt to {self.model}")
+        formatted_tools = [tool.to_openai_tool() for tool in tools] if tools else None
+        completion_kwargs = self._build_completion_kwargs(context, prompt, formatted_tools, conversation_id)
+        try:
+            stream = await litellm.acompletion(**completion_kwargs, stream=True)
+            chunks = []
+            async for chunk in stream:
+                chunks.append(chunk)
+                try:
+                    delta = chunk.choices[0].delta.content
+                except (AttributeError, IndexError):
+                    delta = None
+                if delta:
+                    value = on_text(delta)
+                    if inspect.isawaitable(value):
+                        await value
+            response = litellm.stream_chunk_builder(chunks, messages=prompt)
+            return self._parse_response(response)
+        except Exception as e:
+            logger.error(f"LLM streaming error: {e}", exc_info=True)
             raise
 
     def _parse_response(self, response: Any, output_schema: Optional[Any] = None) -> Dict[str, Any]:

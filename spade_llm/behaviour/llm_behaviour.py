@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -89,6 +90,40 @@ class ConversationState:
     INTERRUPTED = "interrupted"
 
 
+class _StreamSender:
+    """Sends the text of an answer while it is generated, grouping it every ``interval`` seconds."""
+
+    def __init__(self, behaviour: "LLMBehaviour", to: str, conversation_id: str, stream_id: str, interval: float):
+        self.behaviour = behaviour
+        self.to = to
+        self.conversation_id = conversation_id
+        self.stream_id = stream_id
+        self.interval = interval
+        self._buffer: List[str] = []
+        self._last_sent = time.monotonic()
+
+    async def feed(self, text: str) -> None:
+        self._buffer.append(text)
+        if time.monotonic() - self._last_sent >= self.interval:
+            await self.flush()
+
+    async def flush(self) -> None:
+        if not self._buffer:
+            return
+        text, self._buffer = "".join(self._buffer), []
+        self._last_sent = time.monotonic()
+        seq = self.behaviour._next_stream_seq(self.stream_id)
+        chunk = Message(to=self.to, body=text, thread=self.conversation_id)
+        chunk.set_metadata("message_type", "llm_stream")
+        chunk.set_metadata("stream_id", self.stream_id)
+        chunk.set_metadata("seq", str(seq))
+        inject_trace_context(chunk)
+        try:
+            await self.behaviour.send(chunk)
+        except Exception as e:  # a lost piece of the stream must not stop the answer
+            logger.warning("Error sending stream message to %s: %s", self.to, e)
+
+
 class LLMBehaviour(CyclicBehaviour):
     """
     A specialized behaviour for SPADE agents that integrates Large Language Models.
@@ -130,6 +165,8 @@ class LLMBehaviour(CyclicBehaviour):
         max_conversations: Optional[int] = None,
         interrupt_to: Optional[str] = None,
         on_interrupt: Optional[Callable[[PendingInterrupt], None]] = None,
+        stream: bool = False,
+        stream_interval: float = 0.2,
     ):
         """
         Initialize the LLM behaviour.
@@ -173,6 +210,13 @@ class LLMBehaviour(CyclicBehaviour):
                 when the tool does not name one. By default, the sender of the message.
             on_interrupt: Callback called when a conversation is interrupted (receives the
                 :class:`~spade_llm.interrupts.PendingInterrupt`).
+            stream: Send the text of the answer while the LLM generates it, in messages with
+                ``message_type="llm_stream"`` (and ``stream_id``, ``seq`` metadata) to the
+                receiver of the answer. The final answer is sent as usual and carries the
+                same ``stream_id``. Not used with structured output, output guardrails
+                (the text must be checked before it is sent) or a routing function.
+            stream_interval: Seconds between stream messages: the text generated in that time
+                is sent in one message.
         """
         super().__init__()
         self.provider = llm_provider
@@ -232,6 +276,14 @@ class LLMBehaviour(CyclicBehaviour):
         self.on_interrupt = on_interrupt
         self._interrupts: Dict[str, PendingInterrupt] = {}
         self._resume_values: Dict[str, Tuple[str, str]] = {}
+
+        # Streaming of the text of the answers
+        self.stream = stream
+        self.stream_interval = stream_interval
+        self._stream_ids: Dict[str, str] = {}
+        self._stream_seqs: Dict[str, int] = {}
+        if stream and output_guardrails:
+            logger.warning("Streaming is disabled: the output guardrails must check the answer before it is sent")
 
         # Track active conversations
         self._active_conversations: Dict[str, Dict[str, Any]] = {}
@@ -511,6 +563,15 @@ class LLMBehaviour(CyclicBehaviour):
     ) -> None:
         """Answer a message with the LLM, applying the hard timeout and replying on errors."""
         try:
+            await self._answer_with_timeout(processed_msg, msg, conversation_id, ctx, resume)
+        finally:
+            stream_id = self._stream_ids.pop(conversation_id, None)
+            self._stream_seqs.pop(stream_id, None)
+
+    async def _answer_with_timeout(
+        self, processed_msg: Message, msg: Message, conversation_id: str, ctx: CallbackContext, resume: bool
+    ) -> None:
+        try:
             if self.hard_timeout is not None:
                 try:
                     async with asyncio.timeout(self.hard_timeout):
@@ -571,9 +632,22 @@ class LLMBehaviour(CyclicBehaviour):
                     "gen_ai.conversation.id": ctx.conversation_id,
                 },
             ) as span:
-                response = await self.provider.get_llm_response(
-                    self.context, request.tools or None, ctx.conversation_id, request.output_schema
-                )
+                streamer = self._streamer(ctx, request)
+                if streamer is None:
+                    response = await self.provider.get_llm_response(
+                        self.context, request.tools or None, ctx.conversation_id, request.output_schema
+                    )
+                else:
+                    try:
+                        response = await self.provider.stream_llm_response(
+                            self.context,
+                            request.tools or None,
+                            ctx.conversation_id,
+                            request.output_schema,
+                            on_text=streamer.feed,
+                        )
+                    finally:
+                        await streamer.flush()
                 usage = response.get("usage") or {}
                 set_attributes(
                     span,
@@ -589,6 +663,27 @@ class LLMBehaviour(CyclicBehaviour):
                 )
             self._record_usage(ctx.conversation_id, usage, response.get("cost"))
         return await run_after_hooks(self.hooks, "after_model", ctx, response)
+
+    def _can_stream(self) -> bool:
+        return (
+            self.stream
+            and getattr(self.provider, "supports_streaming", False)
+            and not self.output_guardrails
+            and self.routing_function is None
+        )
+
+    def _streamer(self, ctx: CallbackContext, request: ModelRequest) -> Optional["_StreamSender"]:
+        """The sender of the text of this LLM call while it is generated, if it is streamed."""
+        if not self._can_stream() or request.output_schema is not None or ctx.message is None:
+            return None
+        stream_id = self._stream_ids.setdefault(ctx.conversation_id, f"stream-{uuid.uuid4().hex[:12]}")
+        to = self.reply_to or str(ctx.message.sender)
+        return _StreamSender(self, to, ctx.conversation_id, stream_id, self.stream_interval)
+
+    def _next_stream_seq(self, stream_id: str) -> int:
+        seq = self._stream_seqs.get(stream_id, 0)
+        self._stream_seqs[stream_id] = seq + 1
+        return seq
 
     def _record_usage(self, conversation_id: str, usage: Dict[str, Any], cost: Optional[float]) -> None:
         self._usage.setdefault(conversation_id, Usage()).add(usage, cost)
@@ -1145,6 +1240,10 @@ class LLMBehaviour(CyclicBehaviour):
             transform = None
             metadata = {}
 
+        stream_id = self._stream_ids.pop(conversation_id, None)
+        if stream_id:
+            self._stream_seqs.pop(stream_id, None)
+
         # Send message to each recipient
         for recipient in recipients:
             reply = Message(to=recipient)
@@ -1153,6 +1252,9 @@ class LLMBehaviour(CyclicBehaviour):
 
             # Mark as LLM message for proper template filtering
             reply.set_metadata("message_type", "llm")
+            if stream_id:
+                # The end of the text streamed for this answer
+                reply.set_metadata("stream_id", stream_id)
 
             # Add any metadata
             for key, value in metadata.items():

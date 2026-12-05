@@ -67,6 +67,8 @@ class LLMAgent(Agent):
         max_conversations: Optional[int] = None,
         interrupt_to: Optional[str] = None,
         on_interrupt: Optional[Callable[[PendingInterrupt], None]] = None,
+        stream: bool = False,
+        stream_interval: float = 0.2,
         verify_security: bool = False,
         **kwargs,
     ):
@@ -117,6 +119,9 @@ class LLMAgent(Agent):
             interrupt_to: JID asked when a tool needs approval or calls ``ctx.interrupt()``
                 without naming who must answer. By default, the sender of the message.
             on_interrupt: Callback called when a conversation is interrupted.
+            stream: Send the text of the answers while the LLM generates them (messages with
+                ``message_type="llm_stream"``; :class:`ChatAgent` shows them as they arrive).
+            stream_interval: Seconds between stream messages.
             verify_security: Whether to verify security certificates
             **kwargs: Other arguments of ``spade.agent.Agent`` (e.g. ``port``).
         """
@@ -214,6 +219,8 @@ class LLMAgent(Agent):
             max_conversations=max_conversations,
             interrupt_to=interrupt_to,
             on_interrupt=on_interrupt,
+            stream=stream,
+            stream_interval=stream_interval,
         )
         if conversation_store is not None and conversation_store.namespace is None:
             conversation_store.namespace = str(self.jid.bare)
