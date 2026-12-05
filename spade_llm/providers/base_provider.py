@@ -1,8 +1,9 @@
 """Base provider for LLM integration."""
 
+import inspect
 import logging
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from ..context import ContextManager
 from ..tools import LLMTool
@@ -49,6 +50,30 @@ class BaseLLMProvider(ABC):
             - 'structured': Parsed Pydantic model instance (None if no output_schema)
         """
         pass
+
+    #: Whether :meth:`stream_llm_response` gives the text while it is generated
+    supports_streaming: bool = False
+
+    async def stream_llm_response(
+        self,
+        context: ContextManager,
+        tools: Optional[List[LLMTool]] = None,
+        conversation_id: Optional[str] = None,
+        output_schema: Optional[Any] = None,
+        on_text: Optional[Callable[[str], Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Like :meth:`get_llm_response`, calling ``on_text`` with the text as it is generated.
+
+        Providers that cannot stream give the whole text at once (this default).
+        """
+        response = await self.get_llm_response(context, tools, conversation_id, output_schema)
+        text = response.get("text")
+        if on_text and text and not response.get("tool_calls"):
+            value = on_text(text)
+            if inspect.isawaitable(value):
+                await value
+        return response
 
     # Legacy methods that delegate to the new unified method
     async def get_response(self, context: ContextManager, tools: Optional[List[LLMTool]] = None) -> Optional[str]:

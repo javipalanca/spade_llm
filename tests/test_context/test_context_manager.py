@@ -1,5 +1,7 @@
 """Tests for ContextManager class."""
 
+import json
+
 import pytest
 
 from spade_llm.context import ContextManager
@@ -128,7 +130,8 @@ class TestMessageHandling:
 
         tool_msg = messages[1]
         assert tool_msg["role"] == "tool"
-        assert tool_msg["content"] == str(result)
+        # Structured results are sent to the LLM as JSON
+        assert json.loads(tool_msg["content"]) == result
         assert tool_msg["tool_call_id"] == tool_call_id
         assert tool_msg["tool_name"] == "test_tool"  # metadata
 

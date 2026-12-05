@@ -40,6 +40,7 @@
   - [Examples](#examples)
     - [Multi-Provider Support](#multi-provider-support)
     - [Tools and Function Calling](#tools-and-function-calling)
+    - [Durable, observable, streaming agents](#durable-observable-streaming-agents)
     - [Structured Outputs](#structured-outputs)
     - [RAG (Retrieval-Augmented Generation)](#rag-retrieval-augmented-generation)
   - [Documentation](#documentation)
@@ -54,13 +55,19 @@
 - **RAG System** - Retrieval-Augmented Generation with document loading, text splitting, and vector store retrieval (ChromaDB)
 - **Structured Outputs** - Type-safe LLM responses using Pydantic models; define the schema, get back structured data
 - **Coordinator Agents** - LLM-driven orchestration of SPADE subagents with shared context and automatic routing
-- **Advanced Tool System** - Function calling, async execution, LangChain tool integration, custom tool development
+- **Tools from Python functions** - `@tool` builds the schema from type hints and docstrings and validates the arguments; parallel and async execution, LangChain tools, MCP
+- **Hooks** - Callbacks before and after each message, LLM call and tool call: logging, caching, policies, budgets
+- **Human-in-the-Loop and approvals** - Tools that ask a person or need approval pause the conversation until the answer arrives, even after a restart
+- **Durable conversations** - Conversations saved in SQLite or Redis survive restarts; memory limits for many conversations
+- **Streaming** - Answers are shown while the LLM writes them
+- **Observability** - Tokens and cost per conversation; OpenTelemetry GenAI traces that follow the messages across agents and machines
+- **Testable without an LLM** - `ScriptedProvider` for tests and examples that run in CI
 - **Smart Context Management** - Multi-conversation support, automatic cleanup, sliding window, token-aware context
 - **Persistent Memory** - Agent-based memory, conversation threading, long-term state persistence across sessions
 - **Intelligent Message Routing** - Conditional routing based on LLM responses, dynamic agent selection
 - **Content Safety Guardrails** - Input/output filtering, keyword blocking, content moderation, safety controls
 - **MCP Integration** - Model Context Protocol server support for external tools and services
-- **Human-in-the-Loop** - Web interface for human expert consultation, interactive decision making
+- **Expert web interface** - Human experts answer the agents' questions from the browser
 <!-- --8<-- [start:setup_instructions] -->
 ## Installation instructions
 
@@ -174,29 +181,43 @@ provider = LLMProvider(model="openai/local-model", base_url="http://localhost:12
 ### Tools and Function Calling
 
 ```python
-from spade_llm import LLMTool
+from spade_llm import LLMAgent, tool
 
+@tool
 async def get_weather(city: str) -> str:
+    """Get the weather of a city."""
     return f"Weather in {city}: 22°C, sunny"
 
-weather_tool = LLMTool(
-    name="get_weather",
-    description="Get weather for a city",
-    parameters={
-        "type": "object",
-        "properties": {"city": {"type": "string"}},
-        "required": ["city"]
-    },
-    func=get_weather
-)
+@tool(requires_approval=True)   # a person approves each call
+def send_email(to: str, subject: str, body: str) -> str:
+    """Send an email."""
+    ...
 
 agent = LLMAgent(
     jid="assistant@localhost",  # Uses built-in server
     password="password",
     provider=provider,
-    tools=[weather_tool]
+    tools=[get_weather, send_email],
 )
 ```
+
+### Durable, observable, streaming agents
+
+```python
+from spade_llm import LLMAgent, SQLiteConversationStore
+
+agent = LLMAgent(
+    jid="assistant@localhost",
+    password="password",
+    provider=provider,
+    hooks=[MyHooks()],                     # an AgentHooks subclass: before/after model and tools
+    conversation_store=SQLiteConversationStore("agent.db"),  # survive restarts
+    stream=True,                           # stream the answers
+)
+print(agent.get_usage())   # tokens and cost; OpenTelemetry traces if installed
+```
+
+More in the [step-by-step examples](examples/README.md), which run without an LLM or a server.
 
 ### Structured Outputs
 

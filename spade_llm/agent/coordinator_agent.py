@@ -22,6 +22,7 @@ from spade_llm.context._types import _sanitize_jid_for_name
 from spade_llm.context.context_manager import ContextManager
 from spade_llm.routing.types import RoutingFunction, RoutingResponse
 from spade_llm.tools.llm_tool import LLMTool
+from spade_llm.tracing import inject_trace_context
 from spade_llm.utils import generate_conversation_id, generate_unique_id
 
 logger = logging.getLogger("spade_llm.agent.coordinator")
@@ -233,6 +234,7 @@ Parallel (independent tasks):
             msg.set_metadata("coordination_session", agent.coordination_session)
             msg.thread = agent.coordination_session  # Force shared context
             msg.body = message
+            inject_trace_context(msg)
 
             await agent.llm_behaviour.send(msg)
             agent.agent_status[agent_id] = "working"
@@ -323,6 +325,7 @@ Parallel (independent tasks):
                 msg.set_metadata("coordination_session", agent.coordination_session)
                 msg.thread = agent.coordination_session
                 msg.body = task["message"]
+                inject_trace_context(msg)
 
                 await agent.llm_behaviour.send(msg)
                 agent.agent_status[task["agent_id"]] = "working"
