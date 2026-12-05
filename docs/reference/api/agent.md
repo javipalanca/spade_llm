@@ -27,6 +27,13 @@ LLMAgent(
     max_tool_iterations: int = 20,
     concurrent_conversations: bool = True,
     parallel_tool_calls: bool = True,
+    hooks: Optional[List[AgentHooks]] = None,
+    conversation_store: Optional[ConversationStore] = None,
+    max_conversations: Optional[int] = None,
+    interrupt_to: Optional[str] = None,
+    on_interrupt: Optional[Callable[[PendingInterrupt], None]] = None,
+    stream: bool = False,
+    stream_interval: float = 0.2,
     verify_security: bool = False,
     **kwargs  # other arguments of spade.agent.Agent, e.g. port
 )
@@ -50,6 +57,13 @@ LLMAgent(
 - `max_tool_iterations` - LLM turns with tool calls per message before a final answer is forced
 - `concurrent_conversations` - Process different conversations at the same time (messages of one conversation stay in order); see [Concurrent Conversations](../../guides/conversations.md#concurrent-conversations)
 - `parallel_tool_calls` - Run the tool calls of one LLM turn concurrently
+- `hooks` - Callbacks around each message, LLM call and tool call; see [Hooks](../../guides/hooks.md)
+- `conversation_store` - Saves the conversations so they survive a restart; see [Persistence](../../guides/persistence.md)
+- `max_conversations` - Maximum number of conversations kept in memory (least recently used ones are removed, and reloaded from the store when needed)
+- `interrupt_to` - JID that answers the [interrupts and tool approvals](../../guides/human-in-the-loop.md#interrupts) (by default, the sender of the message)
+- `on_interrupt` - Callback called when a conversation is paused by an interrupt
+- `stream` - Send the text of the answers while it is generated; see [Streaming](../../guides/streaming.md)
+- `stream_interval` - Seconds of text in each stream message
 - `verify_security` - Enable SSL verification
 - `**kwargs` - Other arguments of `spade.agent.Agent` (e.g. `port`)
 
@@ -80,6 +94,22 @@ Reset conversation limits.
 ```python
 success = agent.reset_conversation("user1_session")
 ```
+
+#### add_hook(hook)
+
+Add a [hook](../../guides/hooks.md) to the agent.
+
+#### get_usage(conversation_id: Optional[str] = None) -> Usage
+
+LLM calls, tokens and cost of a conversation, or of all of them; see [Observability](../../guides/observability.md).
+
+#### get_pending_interrupts(conversation_id: Optional[str] = None) -> List[PendingInterrupt]
+
+The questions waiting for an answer.
+
+#### forget_conversation(conversation_id: str)
+
+Remove a conversation from memory (it stays in the conversation store).
 
 #### get_conversation_state(conversation_id: str) -> Optional[Dict[str, Any]]
 
@@ -123,7 +153,9 @@ ChatAgent(
     display_callback: Optional[Callable[[str, str], None]] = None,
     on_message_sent: Optional[Callable[[str, str], None]] = None,
     on_message_received: Optional[Callable[[str, str], None]] = None,
+    on_stream_chunk: Optional[Callable[[str, str], None]] = None,
     verbose: bool = False,
+    thread: Optional[str] = None,
     verify_security: bool = False,
     **kwargs  # other arguments of spade.agent.Agent, e.g. port
 )
@@ -135,7 +167,13 @@ ChatAgent(
 - `display_callback` - Custom response display function
 - `on_message_sent` - Callback after sending message
 - `on_message_received` - Callback after receiving response
+- `on_stream_chunk` - Callback with each piece of a [streamed](../../guides/streaming.md) answer (by default it is printed)
 - `verbose` - Enable detailed logging
+- `thread` - The conversation of the session (by default a new one): all the messages
+  of the session belong to it, so the target agent remembers the whole session
+
+When the target agent asks a question ([interrupts and tool approvals](../../guides/human-in-the-loop.md#interrupts)),
+`pending_question` is set and the next message of the user is sent as the answer.
 
 ### Methods
 
@@ -154,6 +192,19 @@ Send message asynchronously.
 ```python
 await chat_agent.send_message_async("Hello!")
 ```
+
+#### ask(message: str, timeout: Optional[float] = 120.0) -> Optional[str]
+
+Send a message and return the answer (or the question of the target agent), or
+`None` if it did not arrive in time.
+
+```python
+answer = await chat_agent.ask("What is the capital of France?")
+```
+
+#### new_conversation(thread: Optional[str] = None) -> str
+
+Start a new conversation with the target agent.
 
 #### wait_for_response(timeout: float = 120.0) -> bool
 
