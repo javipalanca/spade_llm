@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from spade.behaviour import CyclicBehaviour
 from spade.message import Message
+from spade.template import BaseTemplate
 
 from ..context import (
     ContextManager,
@@ -24,12 +25,13 @@ from ..guardrails import (
     apply_output_guardrails,
 )
 from ..hooks import CallbackContext, ModelRequest, run_after_hooks, run_before_hooks
+from ..interrupts import Interrupt, PendingInterrupt, is_approval, new_interrupt_id
 from ..persistence import ConversationStore
 from ..providers.base_provider import BaseLLMProvider
 from ..routing import RoutingFunction, RoutingResponse
 from ..structured_output import ReadyForStructuredOutputTool
 from ..tools import LLMTool
-from ..tools.function_tool import FunctionTool, ToolContext
+from ..tools.function_tool import ToolContext
 from ..tracing import extract_trace_context, inject_trace_context, provider_name, set_attributes, set_error, start_span
 from ..usage import Usage
 from ..utils import generate_conversation_id
@@ -45,6 +47,37 @@ SOFT_TIMEOUT_FINAL_RESPONSE_NOTICE = (
 )
 
 
+def _bare(jid: Any) -> str:
+    return str(jid or "").split("/", 1)[0].lower()
+
+
+class _Interrupted:
+    """Result of a tool call that raised an Interrupt."""
+
+    def __init__(self, interrupt: Interrupt):
+        self.interrupt = interrupt
+
+
+class _ConversationInterrupted(Exception):
+    """A tool interrupted the processing of a message."""
+
+    def __init__(self, tool_name: str, tool_call_id: str, interrupt: Interrupt):
+        super().__init__(interrupt.question)
+        self.tool_name = tool_name
+        self.tool_call_id = tool_call_id
+        self.interrupt = interrupt
+
+
+class InterruptAnswerTemplate(BaseTemplate):
+    """Matches the answers to the pending interrupts of a behaviour (by thread)."""
+
+    def __init__(self, behaviour: "LLMBehaviour"):
+        self.behaviour = behaviour
+
+    def match(self, message: Message) -> bool:
+        return self.behaviour.is_interrupt_answer(message)
+
+
 class ConversationState:
     """Represents the state of a conversation or task."""
 
@@ -53,6 +86,7 @@ class ConversationState:
     ERROR = "error"
     TIMEOUT = "timeout"
     MAX_INTERACTIONS_REACHED = "max_interactions_reached"
+    INTERRUPTED = "interrupted"
 
 
 class LLMBehaviour(CyclicBehaviour):
@@ -94,6 +128,8 @@ class LLMBehaviour(CyclicBehaviour):
         hooks: Optional[List[Any]] = None,
         conversation_store: Optional[ConversationStore] = None,
         max_conversations: Optional[int] = None,
+        interrupt_to: Optional[str] = None,
+        on_interrupt: Optional[Callable[[PendingInterrupt], None]] = None,
     ):
         """
         Initialize the LLM behaviour.
@@ -133,6 +169,10 @@ class LLMBehaviour(CyclicBehaviour):
                 from when they are not in memory (see :mod:`spade_llm.persistence`).
             max_conversations: Maximum number of conversations kept in memory. The least
                 recently used ones are removed (and reloaded from the store when needed).
+            interrupt_to: JID that receives the questions of interrupts and tool approvals
+                when the tool does not name one. By default, the sender of the message.
+            on_interrupt: Callback called when a conversation is interrupted (receives the
+                :class:`~spade_llm.interrupts.PendingInterrupt`).
         """
         super().__init__()
         self.provider = llm_provider
@@ -187,6 +227,12 @@ class LLMBehaviour(CyclicBehaviour):
         self.max_conversations = max_conversations
         self._recent_conversations: "OrderedDict[str, None]" = OrderedDict()
 
+        # Interrupts waiting for an answer, by interrupt id (= thread of the question)
+        self.interrupt_to = interrupt_to
+        self.on_interrupt = on_interrupt
+        self._interrupts: Dict[str, PendingInterrupt] = {}
+        self._resume_values: Dict[str, Tuple[str, str]] = {}
+
         # Track active conversations
         self._active_conversations: Dict[str, Dict[str, Any]] = {}
 
@@ -211,16 +257,19 @@ class LLMBehaviour(CyclicBehaviour):
             return
 
         logger.debug("LLMBehaviour received message: %s", msg)
-        conversation_id = generate_conversation_id(msg)
+        pending = self._interrupts.get(msg.thread) if msg.thread else None
+        if pending is not None:
+            conversation_id = pending.conversation_id
+            work = self._handle_interrupt_answer(msg, pending)
+        else:
+            conversation_id = generate_conversation_id(msg)
+            work = self._handle_message(msg, conversation_id)
 
         if not self.concurrent_conversations:
-            await self._handle_message(msg, conversation_id)
+            await work
             return
 
-        task = asyncio.create_task(
-            self._handle_message(msg, conversation_id),
-            name=f"spade_llm-{conversation_id}",
-        )
+        task = asyncio.create_task(work, name=f"spade_llm-{conversation_id}")
         self._pending_tasks.add(task)
         task.add_done_callback(self._pending_tasks.discard)
 
@@ -350,7 +399,11 @@ class LLMBehaviour(CyclicBehaviour):
         self._recent_conversations.move_to_end(conversation_id)
 
     def _can_evict(self, conversation_id: str) -> bool:
-        return conversation_id not in self._conversation_locks
+        if conversation_id in self._conversation_locks:
+            return False
+        # Without a store an interrupted conversation could not be resumed
+        state = self._active_conversations.get(conversation_id, {}).get("state")
+        return self.conversation_store is not None or state != ConversationState.INTERRUPTED
 
     def _evict_conversations(self) -> None:
         """Forget the least recently used conversations beyond ``max_conversations``."""
@@ -391,6 +444,17 @@ class LLMBehaviour(CyclicBehaviour):
             }
 
         conversation = self._active_conversations[conversation_id]
+
+        # A conversation waiting for the answer to an interrupt cannot continue yet
+        if conversation["state"] == ConversationState.INTERRUPTED:
+            pending = self._interrupts.get(conversation.get("interrupt_id"))
+            reply = msg.make_reply()
+            reply.body = (
+                f"This conversation is waiting for an answer from {pending.to if pending else 'someone'}. "
+                "Please try again later."
+            )
+            await self.send(reply)
+            return
 
         # Check if conversation should be active
         if conversation["state"] != ConversationState.ACTIVE:
@@ -440,13 +504,17 @@ class LLMBehaviour(CyclicBehaviour):
         await self._inject_interaction_memory(conversation_id)
 
         ctx = self._callback_context(conversation_id, processed_msg)
+        await self._answer(processed_msg, msg, conversation_id, ctx)
 
-        # Process the conversation with the LLM
+    async def _answer(
+        self, processed_msg: Message, msg: Message, conversation_id: str, ctx: CallbackContext, resume: bool = False
+    ) -> None:
+        """Answer a message with the LLM, applying the hard timeout and replying on errors."""
         try:
             if self.hard_timeout is not None:
                 try:
                     async with asyncio.timeout(self.hard_timeout):
-                        await self._process_message_with_llm(processed_msg, conversation_id, ctx)
+                        await self._process_message_with_llm(processed_msg, conversation_id, ctx, resume)
                 except asyncio.TimeoutError:
                     logger.error(
                         f"Hard timeout ({self.hard_timeout}s) reached for conversation "
@@ -460,7 +528,7 @@ class LLMBehaviour(CyclicBehaviour):
                     )
                     await self.send(reply)
             else:
-                await self._process_message_with_llm(processed_msg, conversation_id, ctx)
+                await self._process_message_with_llm(processed_msg, conversation_id, ctx, resume)
         except Exception as e:
             logger.exception("Error processing message of conversation %s: %s", conversation_id, e)
             await self._end_conversation(conversation_id, ConversationState.ERROR)
@@ -538,7 +606,7 @@ class LLMBehaviour(CyclicBehaviour):
         return Usage(**self._usage.get(conversation_id, Usage()).to_dict())
 
     async def _process_message_with_llm(
-        self, msg: Message, conversation_id: str, ctx: Optional[CallbackContext] = None
+        self, msg: Message, conversation_id: str, ctx: Optional[CallbackContext] = None, resume: bool = False
     ):
         """
         Process a message with the LLM, handling multiple sequential tool calls.
@@ -547,15 +615,17 @@ class LLMBehaviour(CyclicBehaviour):
             msg: The message to process
             conversation_id: The ID of the conversation
             ctx: Context for hooks and tools (created if not given)
+            resume: Continue after an interrupt: run the pending tool calls first
         """
         if ctx is None:
             ctx = self._callback_context(conversation_id, msg)
 
         # A before_agent hook can answer without calling the LLM
-        hook_response = await run_before_hooks(self.hooks, "before_agent", ctx)
-        if hook_response is not None:
-            await self._finish_response(str(hook_response), msg, conversation_id, ctx, None)
-            return
+        if not resume:
+            hook_response = await run_before_hooks(self.hooks, "before_agent", ctx)
+            if hook_response is not None:
+                await self._finish_response(str(hook_response), msg, conversation_id, ctx, None)
+                return
 
         final_response = None
         structured_response = None
@@ -578,69 +648,58 @@ class LLMBehaviour(CyclicBehaviour):
                 prepared_tools = list(prepared_tools) + [ready_signal_tool]
                 logger.info(f"Injected {ReadyForStructuredOutputTool.TOOL_NAME} tool for structured output with tools")
 
-            # Track if we're ready to generate structured output
-            structured_output_ready = False
+            # On resume, the tool calls left pending by an interrupt run first
+            pending_calls = self._pending_tool_calls(conversation_id) if resume else []
 
             # Tool processing loop until a final response is obtained
-            while final_response is None and current_iteration < max_tool_iterations:
-                current_iteration += 1
-                logger.info(f"Tool processing iteration {current_iteration}/{max_tool_iterations}")
+            while True:
+                if pending_calls:
+                    tool_calls, pending_calls = pending_calls, []
+                    logger.info(f"Resuming {len(tool_calls)} pending tool calls")
+                else:
+                    if current_iteration >= max_tool_iterations:
+                        break
+                    current_iteration += 1
+                    logger.info(f"Tool processing iteration {current_iteration}/{max_tool_iterations}")
 
-                # Soft-timeout check: break before the next LLM call so the
-                # existing force-final-response block below synthesises results.
-                if self.soft_timeout is not None and (time.monotonic() - _loop_start) >= self.soft_timeout:
-                    soft_timeout_reached = True
-                    logger.warning(
-                        f"Soft timeout ({self.soft_timeout}s) reached after "
-                        f"{current_iteration - 1} tool-call iterations. "
-                        "Forcing final synthesis."
+                    # Soft-timeout check: break before the next LLM call so the
+                    # existing force-final-response block below synthesises results.
+                    if self.soft_timeout is not None and (time.monotonic() - _loop_start) >= self.soft_timeout:
+                        soft_timeout_reached = True
+                        logger.warning(
+                            f"Soft timeout ({self.soft_timeout}s) reached after "
+                            f"{current_iteration - 1} tool-call iterations. "
+                            "Forcing final synthesis."
+                        )
+                        break
+
+                    # Pass prepared tools to provider for this specific call
+                    llm_response = await self._call_model(ctx, prepared_tools, output_schema, current_iteration)
+
+                    tool_calls = llm_response.get("tool_calls", [])
+                    text_response = llm_response.get("text")
+                    structured_response = llm_response.get("structured")
+
+                    if not tool_calls:
+                        final_response = text_response
+                        logger.info(
+                            "LLM provided final response without tools: "
+                            f"{final_response[:100] if final_response else '(empty)'}..."
+                        )
+                        break
+
+                    logger.info(f"LLM requested {len(tool_calls)} tool calls in iteration {current_iteration}")
+
+                    # Keep the assistant message exactly as the provider returned it (text, reasoning,
+                    # thought signatures...): some models reject a history without them.
+                    assistant_msg = llm_response.get("assistant_message") or create_assistant_tool_call_message(
+                        tool_calls
                     )
-                    break
+                    self.context.add_message_dict(assistant_msg, conversation_id)
 
-                # Pass prepared tools to provider for this specific call
-                llm_response = await self._call_model(ctx, prepared_tools, output_schema, current_iteration)
-
-                tool_calls = llm_response.get("tool_calls", [])
-                text_response = llm_response.get("text")
-                structured_response = llm_response.get("structured")
-
-                if not tool_calls:
-                    final_response = text_response
-                    logger.info(
-                        f"LLM provided final response without tools: {final_response[:100] if final_response else '(empty)'}..."
-                    )
-                    break
-
-                logger.info(f"LLM requested {len(tool_calls)} tool calls in iteration {current_iteration}")
-
-                # Keep the assistant message exactly as the provider returned it (text, reasoning,
-                # thought signatures...): some models reject a history without them.
-                assistant_msg = llm_response.get("assistant_message") or create_assistant_tool_call_message(tool_calls)
-
-                # Add the formatted message to context
-                self.context.add_message_dict(assistant_msg, conversation_id)
-
-                # The ready signal for structured output is always processed last
-                ready_call = None
-                if ready_signal_tool:
-                    ready_call = next(
-                        (tc for tc in tool_calls if tc.get("name") == ReadyForStructuredOutputTool.TOOL_NAME), None
-                    )
-                regular_calls = [tc for tc in tool_calls if tc is not ready_call]
-
-                for tool_name, tool_id, result in await self._execute_tool_calls(
-                    regular_calls, prepared_tools, current_iteration, ctx
-                ):
-                    self.context.add_tool_result(tool_name, result, tool_id, conversation_id)
-
-                if ready_call is not None:
-                    logger.info("LLM signaled readiness for structured output, switching to parsing API")
-                    structured_output_ready = True
-                    tool_id = (
-                        ready_call.get("id") or f"call_{ReadyForStructuredOutputTool.TOOL_NAME}_{current_iteration}"
-                    )
-                    result = await ready_signal_tool.execute(**(ready_call.get("arguments") or {}))
-                    self.context.add_tool_result(ready_call.get("name"), result, tool_id, conversation_id)
+                structured_output_ready = await self._run_tool_round(
+                    tool_calls, prepared_tools, ready_signal_tool, current_iteration, ctx
+                )
 
                 # If the ready signal was detected, generate structured output
                 if structured_output_ready:
@@ -649,11 +708,10 @@ class LLMBehaviour(CyclicBehaviour):
                     structured_response = structured_llm_response.get("structured")
                     if structured_response:
                         logger.info(f"Successfully generated structured output: {type(structured_response).__name__}")
-                        break
                     else:
                         logger.warning("Failed to generate structured output after ready signal")
                         final_response = structured_llm_response.get("text")
-                        break
+                    break
 
             # Handle case where the loop ended without a final response:
             # either max iterations was reached OR soft timeout fired.
@@ -677,6 +735,9 @@ class LLMBehaviour(CyclicBehaviour):
                 final_response = force_response.get("text")
                 structured_response = force_response.get("structured")
 
+        except _ConversationInterrupted as interrupted:
+            await self._start_interrupt(interrupted, msg, conversation_id)
+            return
         except Exception as e:
             logger.error(f"Error in tool processing loop: {e}")
             # Instead of setting generic error message, re-raise to see actual error
@@ -735,6 +796,242 @@ class LLMBehaviour(CyclicBehaviour):
 
         await self._send_response(final_response, msg, conversation_id, structured_response)
 
+    async def _invoke_tool(
+        self,
+        tool: LLMTool,
+        arguments: Dict[str, Any],
+        tool_ctx: ToolContext,
+        resume: Optional[Tuple[str, str]],
+    ) -> Any:
+        """
+        Run a tool, asking for approval first if it requires it.
+
+        ``resume`` is ``(kind, answer)`` when the call is resumed after an interrupt.
+
+        Raises:
+            Interrupt: If the call needs an answer first (approval or ``ctx.interrupt()``).
+        """
+        if resume is not None and resume[0] == "approval":
+            if not is_approval(resume[1]):
+                logger.info(f"Call to {tool.name} rejected: {resume[1]}")
+                return {"error": f"The call was rejected by a human. Their answer: {resume[1]}"}
+        elif self._needs_approval(tool, arguments):
+            raise Interrupt(
+                f"The agent wants to call {tool.name} with {json.dumps(arguments, default=str)}. Do you approve?",
+                kind="approval",
+            )
+        elif resume is not None:
+            tool_ctx.resume_value = resume[1]
+
+        if getattr(tool, "accepts_tool_context", False):
+            result = await tool.execute(_tool_context=tool_ctx, **arguments)
+        else:
+            result = await tool.execute(**arguments)
+        logger.info(f"Tool {tool.name} executed successfully")
+        return result
+
+    def _needs_approval(self, tool: LLMTool, arguments: Dict[str, Any]) -> bool:
+        checker = getattr(tool, "needs_approval", None)
+        return bool(checker(arguments)) if callable(checker) else False
+
+    async def _run_tool_round(
+        self,
+        tool_calls: List[Dict[str, Any]],
+        tools: List[LLMTool],
+        ready_signal_tool: Optional[ReadyForStructuredOutputTool],
+        iteration: int,
+        ctx: CallbackContext,
+    ) -> bool:
+        """
+        Run the tool calls of one LLM turn and add their results to the context.
+
+        Returns:
+            Whether the LLM signalled that it is ready for the structured output.
+
+        Raises:
+            _ConversationInterrupted: If a tool interrupted the conversation (the results
+                of the other calls are in the context already).
+        """
+        conversation_id = ctx.conversation_id
+        # The ready signal for structured output is always processed last
+        ready_call = None
+        if ready_signal_tool:
+            ready_call = next(
+                (tc for tc in tool_calls if tc.get("name") == ReadyForStructuredOutputTool.TOOL_NAME), None
+            )
+        regular_calls = [tc for tc in tool_calls if tc is not ready_call]
+
+        interrupted = []
+        for tool_name, tool_id, result in await self._execute_tool_calls(regular_calls, tools, iteration, ctx):
+            if isinstance(result, _Interrupted):
+                interrupted.append((tool_name, tool_id, result.interrupt))
+            else:
+                self.context.add_tool_result(tool_name, result, tool_id, conversation_id)
+        if interrupted:
+            raise _ConversationInterrupted(*interrupted[0])
+
+        if ready_call is None:
+            return False
+        logger.info("LLM signaled readiness for structured output, switching to parsing API")
+        tool_id = ready_call.get("id") or f"call_{ReadyForStructuredOutputTool.TOOL_NAME}_{iteration}"
+        result = await ready_signal_tool.execute(**(ready_call.get("arguments") or {}))
+        self.context.add_tool_result(ready_call.get("name"), result, tool_id, conversation_id)
+        return True
+
+    def _pending_tool_calls(self, conversation_id: str) -> List[Dict[str, Any]]:
+        """The tool calls of the last assistant message that have no result yet."""
+        history = self.context.get_conversation_history(conversation_id)
+        answered = set()
+        for message in reversed(history):
+            role = message.get("role")
+            if role == "tool":
+                answered.add(message.get("tool_call_id"))
+                continue
+            if role != "assistant" or not message.get("tool_calls"):
+                return []
+            pending = []
+            for call in message["tool_calls"]:
+                if call.get("id") in answered:
+                    continue
+                function = call.get("function") or {}
+                arguments = function.get("arguments") or {}
+                if isinstance(arguments, str):
+                    try:
+                        arguments = json.loads(arguments) if arguments else {}
+                    except json.JSONDecodeError:
+                        arguments = {}
+                pending.append({"id": call.get("id"), "name": function.get("name"), "arguments": arguments})
+            return pending
+        return []
+
+    # ------------------------------------------------------------------
+    # Interrupts
+    # ------------------------------------------------------------------
+
+    async def _start_interrupt(self, interrupted: "_ConversationInterrupted", msg: Message, conversation_id: str):
+        """Pause a conversation: save the interrupt and send its question."""
+        interrupt = interrupted.interrupt
+        pending = PendingInterrupt(
+            interrupt_id=new_interrupt_id(),
+            conversation_id=conversation_id,
+            tool_call_id=interrupted.tool_call_id,
+            tool_name=interrupted.tool_name,
+            question=interrupt.question,
+            to=interrupt.to or self.interrupt_to or str(msg.sender),
+            kind=interrupt.kind,
+            context=interrupt.context,
+            origin={
+                "sender": str(msg.sender) if msg.sender else None,
+                "to": str(msg.to) if msg.to else None,
+                "thread": msg.thread,
+                "body": msg.body,
+                "metadata": dict(msg.metadata or {}),
+            },
+        )
+        self._interrupts[pending.interrupt_id] = pending
+        conversation = self._active_conversations.setdefault(
+            conversation_id, {"interaction_count": 0, "start_time": time.time()}
+        )
+        conversation["state"] = ConversationState.INTERRUPTED
+        conversation["interrupt_id"] = pending.interrupt_id
+        conversation["last_activity"] = time.time()
+        if self.conversation_store is not None:
+            try:
+                await self.conversation_store.save_interrupt(pending.to_dict())
+            except Exception:
+                logger.exception("Could not save interrupt %s", pending.interrupt_id)
+
+        question = Message(to=pending.to, thread=pending.interrupt_id, body=pending.format_question())
+        question.set_metadata("message_type", "interrupt")
+        question.set_metadata("interrupt_id", pending.interrupt_id)
+        question.set_metadata("interrupt_kind", pending.kind)
+        question.set_metadata("conversation_id", conversation_id)
+        # Understood by the human expert web interface
+        question.set_metadata("type", "human_query")
+        question.set_metadata("query_id", pending.interrupt_id)
+        inject_trace_context(question)
+        logger.info(
+            "Conversation %s interrupted by %s: asking %s (%s)",
+            conversation_id,
+            pending.tool_name,
+            pending.to,
+            pending.interrupt_id,
+        )
+        await self.send(question)
+        if self.on_interrupt:
+            self.on_interrupt(pending)
+
+    def is_interrupt_answer(self, msg: Message) -> bool:
+        """Whether a message answers a pending interrupt (its thread is the interrupt id)."""
+        return bool(msg.thread) and msg.thread in self._interrupts
+
+    def get_pending_interrupts(self, conversation_id: Optional[str] = None) -> List[PendingInterrupt]:
+        """The interrupts waiting for an answer (of a conversation, or all)."""
+        return [p for p in self._interrupts.values() if conversation_id is None or p.conversation_id == conversation_id]
+
+    async def restore_interrupts(self) -> None:
+        """Load the pending interrupts from the conversation store (called when the agent starts)."""
+        if self.conversation_store is None:
+            return
+        try:
+            for data in await self.conversation_store.load_interrupts():
+                pending = PendingInterrupt.from_dict(data)
+                self._interrupts[pending.interrupt_id] = pending
+        except Exception:
+            logger.exception("Could not load the pending interrupts")
+        if self._interrupts:
+            logger.info("%d pending interrupts restored", len(self._interrupts))
+
+    async def _handle_interrupt_answer(self, msg: Message, pending: PendingInterrupt) -> None:
+        """Resume an interrupted conversation with the answer in ``msg``."""
+        conversation_id = pending.conversation_id
+        try:
+            async with self._conversation_scope(msg, conversation_id):
+                if self._interrupts.get(pending.interrupt_id) is not pending:
+                    logger.info("Interrupt %s was already answered", pending.interrupt_id)
+                    return
+                if _bare(msg.sender) != _bare(pending.to):
+                    logger.warning(
+                        "Ignoring answer to interrupt %s from %s (expected %s)",
+                        pending.interrupt_id,
+                        msg.sender,
+                        pending.to,
+                    )
+                    return
+                del self._interrupts[pending.interrupt_id]
+                if self.conversation_store is not None:
+                    try:
+                        await self.conversation_store.delete_interrupt(pending.interrupt_id)
+                    except Exception:
+                        logger.exception("Could not delete interrupt %s", pending.interrupt_id)
+
+                conversation = self._active_conversations.setdefault(
+                    conversation_id, {"interaction_count": 1, "start_time": time.time()}
+                )
+                conversation["state"] = ConversationState.ACTIVE
+                conversation.pop("interrupt_id", None)
+                conversation["last_activity"] = time.time()
+
+                logger.info("Interrupt %s answered: resuming conversation %s", pending.interrupt_id, conversation_id)
+                self._resume_values[pending.tool_call_id] = (pending.kind, msg.body or "")
+                origin = pending.origin or {}
+                original = Message(
+                    to=origin.get("to"),
+                    sender=origin.get("sender"),
+                    thread=origin.get("thread") or conversation_id,
+                    body=origin.get("body"),
+                    metadata=dict(origin.get("metadata") or {}),
+                )
+                ctx = self._callback_context(conversation_id, original)
+                try:
+                    await self._answer(original, original, conversation_id, ctx, resume=True)
+                finally:
+                    self._resume_values.pop(pending.tool_call_id, None)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Unexpected error resuming conversation %s", conversation_id)
+
     async def _execute_tool_calls(
         self,
         tool_calls: List[Dict[str, Any]],
@@ -781,22 +1078,21 @@ class LLMBehaviour(CyclicBehaviour):
                     "gen_ai.conversation.id": tool_ctx.conversation_id,
                 },
             ) as span:
+                resume = self._resume_values.pop(tool_id, None)
                 result = await run_before_hooks(self.hooks, "before_tool", tool_ctx, tool, tool_args)
                 if result is None:
                     try:
-                        if isinstance(tool, FunctionTool):
-                            result = await tool.execute(_tool_context=tool_ctx, **tool_args)
-                        else:
-                            result = await tool.execute(**tool_args)
+                        result = await self._invoke_tool(tool, tool_args, tool_ctx, resume)
                     except asyncio.CancelledError:
                         raise
+                    except Interrupt as interrupt:
+                        logger.info(f"Tool {tool_name} interrupted the conversation: {interrupt.question}")
+                        return tool_name, tool_id, _Interrupted(interrupt)
                     except Exception as e:
                         error_msg = f"Error executing tool {tool_name}: {str(e)}"
                         logger.error(error_msg)
                         set_error(span, e)
                         result = {"error": error_msg}
-                    else:
-                        logger.info(f"Tool {tool_name} executed successfully")
                 result = await run_after_hooks(self.hooks, "after_tool", tool_ctx, tool, tool_args, result)
             return tool_name, tool_id, result
 

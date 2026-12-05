@@ -20,16 +20,22 @@ ResponseFactory = Callable[[List[Dict[str, Any]], List[LLMTool]], Union[Response
 _ids = itertools.count(1)
 
 
-def tool_call(name: str, call_id: Optional[str] = None, **arguments: Any) -> Dict[str, Any]:
+def tool_call(
+    name: str, arguments: Optional[Dict[str, Any]] = None, /, *, call_id: Optional[str] = None, **kwargs: Any
+) -> Dict[str, Any]:
     """
     A tool call for :class:`ScriptedProvider` responses.
+
+    The arguments are given as keywords, or as a dict when a name clashes with
+    the parameters of this function.
 
     Example:
         ```python
         provider = ScriptedProvider([tool_call("get_weather", city="Valencia"), "It is sunny."])
+        tool_call("lookup", {"name": "Ana"}, call_id="call-1")
         ```
     """
-    return {"id": call_id or f"call_{next(_ids)}", "name": name, "arguments": arguments}
+    return {"id": call_id or f"call_{next(_ids)}", "name": name, "arguments": {**(arguments or {}), **kwargs}}
 
 
 class ScriptedProvider(BaseLLMProvider):

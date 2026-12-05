@@ -16,6 +16,10 @@ class LLMTool:
     that can be called by large language models during agent interactions.
     """
 
+    #: If True, ``execute`` receives the :class:`~spade_llm.tools.ToolContext` of the
+    #: call as the ``_tool_context`` keyword argument.
+    accepts_tool_context: bool = False
+
     def __init__(
         self,
         name: str,

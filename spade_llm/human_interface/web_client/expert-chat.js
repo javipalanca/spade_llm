@@ -108,7 +108,8 @@ function createQueryCard(query) {
 
 // Add new query to the UI
 function addQuery(stanza) {
-    let queryId = stanza.attrs.thread;
+    // The thread of the question (SPADE sends it as a <thread> element)
+    let queryId = stanza.getChildText('thread') || stanza.attrs.thread;
     const body = stanza.getChildText('body');
 
     // If no thread ID in attributes, try to extract from metadata
@@ -189,9 +190,9 @@ async function sendResponse(query, responseText) {
             'message',
             {
                 to: query.from,
-                type: 'chat',
-                thread: query.id
+                type: 'chat'
             },
+            xml('thread', {}, query.id),
             xml('body', {}, responseText)
         );
 

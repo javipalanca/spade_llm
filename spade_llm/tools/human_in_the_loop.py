@@ -18,7 +18,14 @@ class HumanInTheLoopTool(LLMTool):
 
     This tool creates a communication channel via XMPP to ask questions
     to a designated human expert and wait for their responses.
+
+    With ``persistent=True`` the question is an interrupt: the conversation is
+    saved and nothing waits in memory; when the expert answers (even hours later,
+    or after a restart of the agent with a conversation store) the conversation
+    resumes with the answer. Otherwise the tool waits up to ``timeout`` seconds.
     """
+
+    accepts_tool_context = True
 
     def __init__(
         self,
@@ -26,6 +33,7 @@ class HumanInTheLoopTool(LLMTool):
         timeout: float = 300.0,
         name: str = "ask_human_expert",
         description: Optional[str] = None,
+        persistent: bool = False,
     ):
         """
         Initialize the Human-in-the-Loop tool.
@@ -35,9 +43,11 @@ class HumanInTheLoopTool(LLMTool):
             timeout: Maximum time to wait for human response in seconds (default: 300)
             name: Name of the tool for LLM to reference
             description: Description of when to use this tool
+            persistent: Ask with an interrupt instead of waiting (see the class docstring).
         """
         self.human_jid = human_expert_jid
         self.timeout = timeout
+        self.persistent = persistent
         self._agent: Optional[Agent] = None  # Will be set when added to an agent
 
         # Default description if not provided
@@ -73,6 +83,13 @@ class HumanInTheLoopTool(LLMTool):
         )
 
         logger.info(f"HumanInTheLoopTool initialized with expert JID: {human_expert_jid}")
+
+    async def execute(self, *, _tool_context=None, **kwargs):
+        """Ask the expert: with an interrupt if ``persistent``, otherwise waiting for the answer."""
+        if self.persistent and _tool_context is not None:
+            question = kwargs.get("question", "")
+            return _tool_context.interrupt(question, to=self.human_jid, context=kwargs.get("context"))
+        return await super().execute(**kwargs)
 
     def set_agent(self, agent: Agent):
         """

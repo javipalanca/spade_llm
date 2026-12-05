@@ -174,6 +174,8 @@ class FunctionTool(LLMTool):
     Usually created with the :func:`tool` decorator.
     """
 
+    accepts_tool_context = True
+
     def __init__(
         self,
         func: Callable[..., Any],

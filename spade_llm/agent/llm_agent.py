@@ -8,9 +8,11 @@ from spade.agent import Agent
 from spade.template import Template
 
 from ..behaviour import LLMBehaviour
+from ..behaviour.llm_behaviour import InterruptAnswerTemplate
 from ..context import ContextManager
 from ..context.management import ContextManagement
 from ..guardrails import GuardrailResult, InputGuardrail, OutputGuardrail
+from ..interrupts import PendingInterrupt
 from ..mcp import MCPServerConfig, MCPToolAdapter, get_all_mcp_tools
 from ..memory import AgentInteractionMemory, AgentMemoryTool
 from ..persistence import ConversationStore
@@ -63,6 +65,8 @@ class LLMAgent(Agent):
         hooks: Optional[List[Any]] = None,
         conversation_store: Optional[ConversationStore] = None,
         max_conversations: Optional[int] = None,
+        interrupt_to: Optional[str] = None,
+        on_interrupt: Optional[Callable[[PendingInterrupt], None]] = None,
         verify_security: bool = False,
         **kwargs,
     ):
@@ -110,6 +114,9 @@ class LLMAgent(Agent):
                 restart (see :mod:`spade_llm.persistence`). Its namespace defaults to the JID.
             max_conversations: Maximum number of conversations kept in memory (least recently
                 used ones are removed; with a store they are reloaded when needed).
+            interrupt_to: JID asked when a tool needs approval or calls ``ctx.interrupt()``
+                without naming who must answer. By default, the sender of the message.
+            on_interrupt: Callback called when a conversation is interrupted.
             verify_security: Whether to verify security certificates
             **kwargs: Other arguments of ``spade.agent.Agent`` (e.g. ``port``).
         """
@@ -205,6 +212,8 @@ class LLMAgent(Agent):
             hooks=hooks,
             conversation_store=conversation_store,
             max_conversations=max_conversations,
+            interrupt_to=interrupt_to,
+            on_interrupt=on_interrupt,
         )
         if conversation_store is not None and conversation_store.namespace is None:
             conversation_store.namespace = str(self.jid.bare)
@@ -219,10 +228,13 @@ class LLMAgent(Agent):
         if self.mcp_servers:
             await self._setup_mcp_tools()
 
-        # LLM-targeted messages only
+        # Pending interrupts saved before a restart can still be answered
+        await self.llm_behaviour.restore_interrupts()
+
+        # LLM-targeted messages, and answers to the questions of interrupts
         template = Template()
         template.set_metadata("message_type", "llm")
-        self.add_behaviour(self.llm_behaviour, template)
+        self.add_behaviour(self.llm_behaviour, template | InterruptAnswerTemplate(self.llm_behaviour))
 
     async def stop(self, timeout: float = 5.0) -> None:
         """Stop the agent and close its connections to MCP servers."""
@@ -340,6 +352,10 @@ class LLMAgent(Agent):
             List of tools
         """
         return self.tools
+
+    def get_pending_interrupts(self, conversation_id: Optional[str] = None) -> List[PendingInterrupt]:
+        """The interrupts waiting for an answer (of a conversation, or all)."""
+        return self.llm_behaviour.get_pending_interrupts(conversation_id)
 
     def forget_conversation(self, conversation_id: str) -> None:
         """Remove a conversation from memory (with a store, it is reloaded when needed)."""
