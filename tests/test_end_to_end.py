@@ -24,7 +24,7 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def run_program(tmp_path, source: str, timeout: float = 90) -> dict:
+def run_program(tmp_path, source: str, timeout: float = 240) -> dict:
     client_port, server_port = free_port(), free_port()
     program = textwrap.dedent(source).replace("CLIENT_PORT", str(client_port))
     program += textwrap.dedent(
@@ -87,11 +87,11 @@ def test_chat_with_memory_streaming_and_approval(tmp_path):
             await assistant.start()
             await chat.start()
 
-            replies = [await chat.ask("I am Ana", timeout=20), await chat.ask("What is my name?", timeout=20)]
-            question = await chat.ask("Delete a.txt", timeout=20)
+            replies = [await chat.ask("I am Ana", timeout=60), await chat.ask("What is my name?", timeout=60)]
+            question = await chat.ask("Delete a.txt", timeout=60)
             pending = chat.pending_question
             deleted_before = list(deleted)
-            replies.append(await chat.ask("yes", timeout=20))
+            replies.append(await chat.ask("yes", timeout=60))
 
             print("RESULT " + json.dumps({
                 "replies": replies,

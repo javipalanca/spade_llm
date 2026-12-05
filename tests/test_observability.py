@@ -83,7 +83,9 @@ class TestUsage:
         provider.add_responses({"text": "hi", "usage": {"input_tokens": 3, "output_tokens": 1}, "cost": None})
         behaviour = make_behaviour(provider, tools=[add])
 
-        await process(behaviour, make_message("2+3", thread="a"), make_message("hello", thread="b"))
+        # One after the other: concurrent conversations would take the scripted answers in any order
+        await process(behaviour, make_message("2+3", thread="a"))
+        await process(behaviour, make_message("hello", thread="b"))
 
         assert behaviour.get_usage("a") == Usage(
             llm_calls=2, input_tokens=30, output_tokens=6, total_tokens=36, cost=pytest.approx(0.003)
