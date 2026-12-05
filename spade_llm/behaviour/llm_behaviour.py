@@ -4,6 +4,8 @@ import asyncio
 import json
 import logging
 import time
+from collections import OrderedDict
+from contextlib import asynccontextmanager
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from spade.behaviour import CyclicBehaviour
@@ -22,6 +24,7 @@ from ..guardrails import (
     apply_output_guardrails,
 )
 from ..hooks import CallbackContext, ModelRequest, run_after_hooks, run_before_hooks
+from ..persistence import ConversationStore
 from ..providers.base_provider import BaseLLMProvider
 from ..routing import RoutingFunction, RoutingResponse
 from ..structured_output import ReadyForStructuredOutputTool
@@ -89,6 +92,8 @@ class LLMBehaviour(CyclicBehaviour):
         concurrent_conversations: bool = True,
         parallel_tool_calls: bool = True,
         hooks: Optional[List[Any]] = None,
+        conversation_store: Optional[ConversationStore] = None,
+        max_conversations: Optional[int] = None,
     ):
         """
         Initialize the LLM behaviour.
@@ -124,6 +129,10 @@ class LLMBehaviour(CyclicBehaviour):
                 the LLM requested them.
             hooks: Objects with ``before_*``/``after_*`` methods called around each message,
                 LLM call and tool call (see :class:`spade_llm.hooks.AgentHooks`).
+            conversation_store: Where conversations are saved after each message and loaded
+                from when they are not in memory (see :mod:`spade_llm.persistence`).
+            max_conversations: Maximum number of conversations kept in memory. The least
+                recently used ones are removed (and reloaded from the store when needed).
         """
         super().__init__()
         self.provider = llm_provider
@@ -172,6 +181,11 @@ class LLMBehaviour(CyclicBehaviour):
         # Token usage and cost, per conversation and in total
         self._usage: Dict[str, Usage] = {}
         self._total_usage = Usage()
+
+        # Persistence and memory limits
+        self.conversation_store = conversation_store
+        self.max_conversations = max_conversations
+        self._recent_conversations: "OrderedDict[str, None]" = OrderedDict()
 
         # Track active conversations
         self._active_conversations: Dict[str, Dict[str, Any]] = {}
@@ -231,6 +245,21 @@ class LLMBehaviour(CyclicBehaviour):
         fair, and tasks start in the order they were created), while different
         conversations are processed at the same time.
         """
+        try:
+            async with self._conversation_scope(msg, conversation_id):
+                await self._process_incoming_message(msg, conversation_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Unexpected error processing a message of conversation %s", conversation_id)
+
+    @asynccontextmanager
+    async def _conversation_scope(self, msg: Message, conversation_id: str):
+        """
+        Everything around the processing of a message: the conversation lock, the
+        current conversation id, the ``invoke_agent`` span, loading the conversation
+        from the store and saving it afterwards, and evicting old conversations.
+        """
         lock, users = self._conversation_locks.get(conversation_id, (None, 0))
         if lock is None:
             lock = asyncio.Lock()
@@ -250,11 +279,12 @@ class LLMBehaviour(CyclicBehaviour):
                         "spade_llm.message.sender": str(msg.sender) if msg.sender else None,
                     },
                 ):
-                    await self._process_incoming_message(msg, conversation_id)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Unexpected error processing a message of conversation %s", conversation_id)
+                    await self._load_conversation(conversation_id)
+                    try:
+                        yield
+                    finally:
+                        self._touch(conversation_id)
+                        await self._save_conversation(conversation_id)
         finally:
             _current_conversation_id.reset(token)
             lock, users = self._conversation_locks[conversation_id]
@@ -262,6 +292,92 @@ class LLMBehaviour(CyclicBehaviour):
                 self._conversation_locks[conversation_id] = (lock, users - 1)
             else:
                 del self._conversation_locks[conversation_id]
+            self._evict_conversations()
+
+    # ------------------------------------------------------------------
+    # Persistence and memory limits
+    # ------------------------------------------------------------------
+
+    def _snapshot(self, conversation_id: str) -> Dict[str, Any]:
+        """Everything about a conversation that is saved in the store."""
+        exported = self.context.export_conversation(conversation_id)
+        usage = self._usage.get(conversation_id)
+        return {
+            "version": 1,
+            "messages": exported["messages"],
+            "metadata": exported["metadata"],
+            "conversation": self._active_conversations.get(conversation_id),
+            "state": self._conversation_states.get(conversation_id, {}),
+            "usage": usage.to_dict() if usage else None,
+        }
+
+    def _restore(self, conversation_id: str, data: Dict[str, Any]) -> None:
+        """Put a saved conversation back in memory."""
+        self.context.import_conversation(conversation_id, data)
+        if data.get("conversation"):
+            self._active_conversations[conversation_id] = dict(data["conversation"])
+        self._conversation_states[conversation_id] = dict(data.get("state") or {})
+        if data.get("usage"):
+            self._usage[conversation_id] = Usage.from_dict(data["usage"])
+
+    async def _load_conversation(self, conversation_id: str) -> None:
+        """Load a conversation from the store if it is not in memory."""
+        if self.conversation_store is None or self._in_memory(conversation_id):
+            return
+        try:
+            data = await self.conversation_store.load(conversation_id)
+        except Exception:
+            logger.exception("Could not load conversation %s from the store", conversation_id)
+            return
+        if data:
+            self._restore(conversation_id, data)
+            logger.info("Conversation %s loaded from the store", conversation_id)
+
+    async def _save_conversation(self, conversation_id: str) -> None:
+        """Save a conversation in the store (a checkpoint after each message)."""
+        if self.conversation_store is None or not self._in_memory(conversation_id):
+            return
+        try:
+            await self.conversation_store.save(conversation_id, self._snapshot(conversation_id))
+        except Exception:
+            logger.exception("Could not save conversation %s in the store", conversation_id)
+
+    def _in_memory(self, conversation_id: str) -> bool:
+        return conversation_id in self._active_conversations or self.context.has_conversation(conversation_id)
+
+    def _touch(self, conversation_id: str) -> None:
+        self._recent_conversations[conversation_id] = None
+        self._recent_conversations.move_to_end(conversation_id)
+
+    def _can_evict(self, conversation_id: str) -> bool:
+        return conversation_id not in self._conversation_locks
+
+    def _evict_conversations(self) -> None:
+        """Forget the least recently used conversations beyond ``max_conversations``."""
+        if not self.max_conversations:
+            return
+        excess = len(self._recent_conversations) - self.max_conversations
+        for conversation_id in list(self._recent_conversations):
+            if excess <= 0:
+                break
+            if not self._can_evict(conversation_id):
+                continue
+            self.forget_conversation(conversation_id)
+            excess -= 1
+
+    def forget_conversation(self, conversation_id: str) -> None:
+        """
+        Remove a conversation from memory.
+
+        With a conversation store it is loaded again when one of its messages
+        arrives; without one, it starts from scratch. The total usage keeps its tokens.
+        """
+        self.context.forget_conversation(conversation_id)
+        self._active_conversations.pop(conversation_id, None)
+        self._conversation_states.pop(conversation_id, None)
+        self._usage.pop(conversation_id, None)
+        self._recent_conversations.pop(conversation_id, None)
+        logger.debug("Conversation %s removed from memory", conversation_id)
 
     async def _process_incoming_message(self, msg: Message, conversation_id: str) -> None:
         """Apply limits and guardrails to a message and answer it with the LLM."""

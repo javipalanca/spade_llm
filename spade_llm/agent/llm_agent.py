@@ -13,6 +13,7 @@ from ..context.management import ContextManagement
 from ..guardrails import GuardrailResult, InputGuardrail, OutputGuardrail
 from ..mcp import MCPServerConfig, MCPToolAdapter, get_all_mcp_tools
 from ..memory import AgentInteractionMemory, AgentMemoryTool
+from ..persistence import ConversationStore
 from ..providers.base_provider import BaseLLMProvider
 from ..routing import RoutingFunction
 from ..tools import LLMTool
@@ -60,6 +61,8 @@ class LLMAgent(Agent):
         concurrent_conversations: bool = True,
         parallel_tool_calls: bool = True,
         hooks: Optional[List[Any]] = None,
+        conversation_store: Optional[ConversationStore] = None,
+        max_conversations: Optional[int] = None,
         verify_security: bool = False,
         **kwargs,
     ):
@@ -103,6 +106,10 @@ class LLMAgent(Agent):
             parallel_tool_calls: Execute the tool calls of one LLM turn concurrently.
             hooks: Objects with ``before_*``/``after_*`` methods called around each message,
                 LLM call and tool call (see :class:`spade_llm.hooks.AgentHooks`).
+            conversation_store: Saves the conversations after each message so they survive a
+                restart (see :mod:`spade_llm.persistence`). Its namespace defaults to the JID.
+            max_conversations: Maximum number of conversations kept in memory (least recently
+                used ones are removed; with a store they are reloaded when needed).
             verify_security: Whether to verify security certificates
             **kwargs: Other arguments of ``spade.agent.Agent`` (e.g. ``port``).
         """
@@ -196,7 +203,12 @@ class LLMAgent(Agent):
             concurrent_conversations=concurrent_conversations,
             parallel_tool_calls=parallel_tool_calls,
             hooks=hooks,
+            conversation_store=conversation_store,
+            max_conversations=max_conversations,
         )
+        if conversation_store is not None and conversation_store.namespace is None:
+            conversation_store.namespace = str(self.jid.bare)
+        self.conversation_store = conversation_store
         self.hooks = self.llm_behaviour.hooks
 
     async def setup(self):
@@ -216,6 +228,11 @@ class LLMAgent(Agent):
         """Stop the agent and close its connections to MCP servers."""
         await super().stop(timeout)
         await self._close_mcp_sessions()
+        if self.conversation_store is not None:
+            try:
+                await self.conversation_store.close()
+            except Exception as e:
+                logger.warning(f"Error closing the conversation store: {e}")
 
     async def _close_mcp_sessions(self) -> None:
         """Close the (shared) sessions of the MCP tools of this agent."""
@@ -323,6 +340,10 @@ class LLMAgent(Agent):
             List of tools
         """
         return self.tools
+
+    def forget_conversation(self, conversation_id: str) -> None:
+        """Remove a conversation from memory (with a store, it is reloaded when needed)."""
+        self.llm_behaviour.forget_conversation(conversation_id)
 
     def get_usage(self, conversation_id: Optional[str] = None) -> Usage:
         """
