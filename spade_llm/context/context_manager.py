@@ -300,6 +300,12 @@ class ContextManager:
         if msg.get("tool_calls"):
             message_entry["tool_calls"] = msg["tool_calls"]
 
+        # Provider data the model needs to see again (thinking blocks, thought signatures)
+        if msg["role"] == "assistant":
+            for key in ("thinking_blocks", "provider_specific_fields"):
+                if msg.get(key):
+                    message_entry[key] = msg[key]
+
         # Include name if present for user messages
         if msg["role"] == "user" and "name" in msg:
             message_entry["name"] = msg["name"]

@@ -123,6 +123,12 @@ class CoordinatorAgent(LLMAgent):
 
         kwargs["_context_override"] = coordination_context
 
+        # The coordination tools read the subagents' replies from the mailbox while the
+        # LLM turn runs, and the coordination state is shared: the coordinator processes
+        # one message and one tool call at a time.
+        kwargs["concurrent_conversations"] = False
+        kwargs["parallel_tool_calls"] = False
+
         # Initialize tracking before calling super().__init__
         self.agent_status: Dict[str, str] = {agent_id: "idle" for agent_id in self.subagent_ids}
         self._original_requester: Optional[str] = None

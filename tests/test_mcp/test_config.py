@@ -37,7 +37,7 @@ class TestStdioServerConfig:
         assert config.cwd is None
         assert config.encoding == "utf-8"
         assert config.encoding_error_handler == "strict"
-        assert config.read_timeout_seconds == 5.0
+        assert config.read_timeout_seconds == 60.0
         assert config.cache_tools is False
 
     def test_init_full_parameters(self):
@@ -149,7 +149,7 @@ class TestStdioServerConfig:
         """Test different timeout values."""
         # Default timeout
         config1 = StdioServerConfig(name="test", command="python")
-        assert config1.read_timeout_seconds == 5.0
+        assert config1.read_timeout_seconds == 60.0
 
         # Custom timeout
         config2 = StdioServerConfig(name="test", command="python", read_timeout_seconds=30.5)

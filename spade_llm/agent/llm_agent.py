@@ -1,5 +1,6 @@
 """LLM-capable agent implementation for SPADE."""
 
+import inspect
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
@@ -10,7 +11,7 @@ from ..behaviour import LLMBehaviour
 from ..context import ContextManager
 from ..context.management import ContextManagement
 from ..guardrails import GuardrailResult, InputGuardrail, OutputGuardrail
-from ..mcp import MCPServerConfig, get_all_mcp_tools
+from ..mcp import MCPServerConfig, MCPToolAdapter, get_all_mcp_tools
 from ..memory import AgentInteractionMemory, AgentMemoryTool
 from ..providers.base_provider import BaseLLMProvider
 from ..routing import RoutingFunction
@@ -54,6 +55,9 @@ class LLMAgent(Agent):
         output_schema: Optional[Any] = None,
         soft_timeout: Optional[float] = None,
         hard_timeout: Optional[float] = None,
+        max_tool_iterations: int = 20,
+        concurrent_conversations: bool = True,
+        parallel_tool_calls: bool = True,
         verify_security: bool = False,
         **kwargs,
     ):
@@ -90,13 +94,25 @@ class LLMAgent(Agent):
             hard_timeout: Seconds before the entire processing coroutine is
                 cancelled. Must be greater than soft_timeout to allow wrap-up.
                 On expiry an error reply is sent and the conversation is closed.
+            max_tool_iterations: Maximum number of LLM calls with tool calls per message
+                before a final answer is forced.
+            concurrent_conversations: Process different conversations at the same time
+                (messages of one conversation are still processed in order).
+            parallel_tool_calls: Execute the tool calls of one LLM turn concurrently.
             verify_security: Whether to verify security certificates
+            **kwargs: Other arguments of ``spade.agent.Agent`` (e.g. ``port``).
         """
-        super().__init__(jid, password, verify_security=verify_security)
+        context_override = kwargs.pop("_context_override", None)
+        agent_params = inspect.signature(Agent.__init__).parameters
+        unknown = [k for k in kwargs if k not in agent_params]
+        if unknown:
+            logger.warning(f"Ignoring unknown LLMAgent arguments: {', '.join(unknown)}")
+        agent_kwargs = {k: v for k, v in kwargs.items() if k in agent_params}
+        super().__init__(jid, password, verify_security=verify_security, **agent_kwargs)
 
         # Allow subclasses to inject custom context managers
-        if "_context_override" in kwargs:
-            self.context = kwargs.pop("_context_override")
+        if context_override is not None:
+            self.context = context_override
         else:
             self.context = ContextManager(system_prompt=system_prompt, context_management=context_management)
         self.provider = provider
@@ -172,6 +188,9 @@ class LLMAgent(Agent):
             output_schema=self.output_schema,
             soft_timeout=self.soft_timeout,
             hard_timeout=self.hard_timeout,
+            max_tool_iterations=max_tool_iterations,
+            concurrent_conversations=concurrent_conversations,
+            parallel_tool_calls=parallel_tool_calls,
         )
 
     async def setup(self):
@@ -186,6 +205,20 @@ class LLMAgent(Agent):
         template = Template()
         template.set_metadata("message_type", "llm")
         self.add_behaviour(self.llm_behaviour, template)
+
+    async def stop(self, timeout: float = 5.0) -> None:
+        """Stop the agent and close its connections to MCP servers."""
+        await super().stop(timeout)
+        await self._close_mcp_sessions()
+
+    async def _close_mcp_sessions(self) -> None:
+        """Close the (shared) sessions of the MCP tools of this agent."""
+        sessions = {id(t.session): t.session for t in self.tools if isinstance(t, MCPToolAdapter)}
+        for session in sessions.values():
+            try:
+                await session.close()
+            except Exception as e:
+                logger.warning(f"Error closing MCP session {session.config.name}: {e}")
 
     async def _setup_mcp_tools(self):
         """Set up tools from configured MCP servers."""
@@ -247,8 +280,10 @@ class LLMAgent(Agent):
             tool: The tool to add
         """
         self._register_tool(tool)
-        # Also register with the behaviour
-        self.llm_behaviour.register_tool(tool)
+        # The behaviour normally shares the agent's tool list: register it there
+        # only if it has a list of its own (a tool must not be offered twice)
+        if self.llm_behaviour.tools is not self.tools and tool not in self.llm_behaviour.tools:
+            self.llm_behaviour.register_tool(tool)
 
     def reset_conversation(self, conversation_id: str) -> bool:
         """

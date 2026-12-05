@@ -459,7 +459,7 @@ class TestRunInteractiveChatFunction:
                 # Should send the message
                 mock_agent.send_message.assert_called_once_with("Hello")
                 # Should wait for response
-                mock_agent.wait_for_response.assert_called_once_with(10.0)
+                mock_agent.wait_for_response.assert_called_once_with(120.0)
 
     @pytest.mark.asyncio
     async def test_run_interactive_chat_timeout(self):

@@ -1,9 +1,10 @@
 """LLM Behaviour implementation for SPADE agents."""
 
+import asyncio
 import json
 import logging
 import time
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from spade.behaviour import CyclicBehaviour
 from spade.message import Message
@@ -25,6 +26,7 @@ from ..routing import RoutingFunction, RoutingResponse
 from ..structured_output import ReadyForStructuredOutputTool
 from ..tools import LLMTool
 from ..utils import generate_conversation_id
+from ..utils.conversation_utils import _current_conversation_id
 
 logger = logging.getLogger("spade_llm.behaviour")
 
@@ -79,6 +81,9 @@ class LLMBehaviour(CyclicBehaviour):
         output_schema: Optional[Any] = None,
         soft_timeout: Optional[float] = None,
         hard_timeout: Optional[float] = None,
+        max_tool_iterations: int = 20,
+        concurrent_conversations: bool = True,
+        parallel_tool_calls: bool = True,
     ):
         """
         Initialize the LLM behaviour.
@@ -103,6 +108,15 @@ class LLMBehaviour(CyclicBehaviour):
             hard_timeout: Seconds before the entire message-processing coroutine is cancelled.
                 Should be larger than soft_timeout to give the wrap-up call time to finish.
                 If hit, a timeout error reply is sent and the conversation ends.
+            max_tool_iterations: Maximum number of LLM calls with tool calls per message before
+                a final answer is forced.
+            concurrent_conversations: If True (default), each incoming message is processed in its
+                own task, so a slow LLM call in one conversation does not block the others.
+                Messages of the same conversation are still processed one at a time, in order.
+                If False, messages are processed one after another (the behaviour waits for each).
+            parallel_tool_calls: If True (default), the tool calls requested by the LLM in one turn
+                are executed concurrently. Their results are added to the context in the order
+                the LLM requested them.
         """
         super().__init__()
         self.provider = llm_provider
@@ -123,7 +137,7 @@ class LLMBehaviour(CyclicBehaviour):
         self.on_conversation_end = on_conversation_end
 
         # Store tools at the behaviour level
-        self.tools: List[LLMTool] = tools or []
+        self.tools: List[LLMTool] = tools if tools is not None else []
 
         # Guardrails
         self.input_guardrails: List[InputGuardrail] = input_guardrails or []
@@ -140,9 +154,16 @@ class LLMBehaviour(CyclicBehaviour):
         self.soft_timeout = soft_timeout
         self.hard_timeout = hard_timeout
 
+        self.max_tool_iterations = max_tool_iterations
+        self.concurrent_conversations = concurrent_conversations
+        self.parallel_tool_calls = parallel_tool_calls
+
         # Track active conversations
         self._active_conversations: Dict[str, Dict[str, Any]] = {}
-        self._processed_messages: Set[str] = set()
+
+        # Concurrency: one task per incoming message, one lock per conversation
+        self._pending_tasks: Set[asyncio.Task] = set()
+        self._conversation_locks: Dict[str, Tuple[asyncio.Lock, int]] = {}
 
     async def run(self):
         """
@@ -150,6 +171,9 @@ class LLMBehaviour(CyclicBehaviour):
         Waits for messages, processes them with the LLM, and sends responses.
         The behaviour itself continues indefinitely, but individual conversations
         can be terminated based on configured conditions.
+
+        With ``concurrent_conversations`` (the default) each message is processed in
+        its own task and ``run()`` returns at once to receive the next message.
         """
         # Wait for incoming message
         msg = await self.receive(timeout=10)
@@ -157,17 +181,63 @@ class LLMBehaviour(CyclicBehaviour):
         if not msg:
             return
 
-        # Check if we've already processed this message
-        if msg.id in self._processed_messages:
-            logger.debug(f"Skipping already processed message {msg.id}")
-            return
-
-        # Mark message as processed
-        self._processed_messages.add(msg.id)
-        logger.debug(f"LLMBehaviour received message: {msg}")
-
+        logger.debug("LLMBehaviour received message: %s", msg)
         conversation_id = generate_conversation_id(msg)
 
+        if not self.concurrent_conversations:
+            await self._handle_message(msg, conversation_id)
+            return
+
+        task = asyncio.create_task(
+            self._handle_message(msg, conversation_id),
+            name=f"spade_llm-{conversation_id}",
+        )
+        self._pending_tasks.add(task)
+        task.add_done_callback(self._pending_tasks.discard)
+
+    async def wait_pending(self) -> None:
+        """Wait until every message received so far has been processed."""
+        while self._pending_tasks:
+            await asyncio.gather(*list(self._pending_tasks), return_exceptions=True)
+
+    async def on_end(self) -> None:
+        """Cancel the messages still being processed when the behaviour ends."""
+        tasks = list(self._pending_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _handle_message(self, msg: Message, conversation_id: str) -> None:
+        """
+        Process one message holding the lock of its conversation.
+
+        The lock keeps the messages of a conversation in order (asyncio locks are
+        fair, and tasks start in the order they were created), while different
+        conversations are processed at the same time.
+        """
+        lock, users = self._conversation_locks.get(conversation_id, (None, 0))
+        if lock is None:
+            lock = asyncio.Lock()
+        self._conversation_locks[conversation_id] = (lock, users + 1)
+        token = _current_conversation_id.set(conversation_id)
+        try:
+            async with lock:
+                await self._process_incoming_message(msg, conversation_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Unexpected error processing a message of conversation %s", conversation_id)
+        finally:
+            _current_conversation_id.reset(token)
+            lock, users = self._conversation_locks[conversation_id]
+            if users > 1:
+                self._conversation_locks[conversation_id] = (lock, users - 1)
+            else:
+                del self._conversation_locks[conversation_id]
+
+    async def _process_incoming_message(self, msg: Message, conversation_id: str) -> None:
+        """Apply limits and guardrails to a message and answer it with the LLM."""
         # Initialize or retrieve conversation state
         if conversation_id not in self._active_conversations:
             self._active_conversations[conversation_id] = {
@@ -215,7 +285,9 @@ class LLMBehaviour(CyclicBehaviour):
             return
 
         # Create a copy of the message with processed content
-        processed_msg = Message(to=str(msg.to), sender=str(msg.sender), thread=msg.thread)
+        processed_msg = Message(
+            to=str(msg.to), sender=str(msg.sender), thread=msg.thread, metadata=dict(msg.metadata or {})
+        )
         processed_msg.body = processed_content
 
         # Update context with processed message
@@ -227,12 +299,10 @@ class LLMBehaviour(CyclicBehaviour):
         # Process the conversation with the LLM
         try:
             if self.hard_timeout is not None:
-                import asyncio as _asyncio
-
                 try:
-                    async with _asyncio.timeout(self.hard_timeout):
+                    async with asyncio.timeout(self.hard_timeout):
                         await self._process_message_with_llm(processed_msg, conversation_id)
-                except _asyncio.TimeoutError:
+                except asyncio.TimeoutError:
                     logger.error(
                         f"Hard timeout ({self.hard_timeout}s) reached for conversation "
                         f"{conversation_id}. Sending timeout reply."
@@ -247,12 +317,12 @@ class LLMBehaviour(CyclicBehaviour):
             else:
                 await self._process_message_with_llm(processed_msg, conversation_id)
         except Exception as e:
-            logger.error(f"Error processing message: {e}")
+            logger.exception("Error processing message of conversation %s: %s", conversation_id, e)
             await self._end_conversation(conversation_id, ConversationState.ERROR)
 
-            # Send error message
+            # Send an error message without internal details (they are in the log)
             reply = msg.make_reply()
-            reply.body = f"Error processing your message: {str(e)}"
+            reply.body = f"Error processing your message ({type(e).__name__}). Please try again later."
             await self.send(reply)
 
     async def _process_message_with_llm(self, msg: Message, conversation_id: str):
@@ -265,7 +335,7 @@ class LLMBehaviour(CyclicBehaviour):
         """
         final_response = None
         structured_response = None
-        max_tool_iterations = 20  # Limit to prevent infinite loops -- should be parametrized
+        max_tool_iterations = self.max_tool_iterations  # Limit to prevent infinite loops
         current_iteration = 0
         _loop_start = time.monotonic()  # wall-clock start for soft timeout
         soft_timeout_reached = False
@@ -321,58 +391,34 @@ class LLMBehaviour(CyclicBehaviour):
 
                 logger.info(f"LLM requested {len(tool_calls)} tool calls in iteration {current_iteration}")
 
-                # Use our helper function to create the assistant message with tool calls
-                assistant_msg = create_assistant_tool_call_message(tool_calls)
+                # Keep the assistant message exactly as the provider returned it (text, reasoning,
+                # thought signatures...): some models reject a history without them.
+                assistant_msg = llm_response.get("assistant_message") or create_assistant_tool_call_message(tool_calls)
 
                 # Add the formatted message to context
                 self.context.add_message_dict(assistant_msg, conversation_id)
 
-                # Reorder tool_calls so that if there are many, ready_for_structured output is always processed last
-                tool_calls = sorted(tool_calls, key=lambda tc: tc.get("name") == ReadyForStructuredOutputTool.TOOL_NAME)
+                # The ready signal for structured output is always processed last
+                ready_call = None
+                if ready_signal_tool:
+                    ready_call = next(
+                        (tc for tc in tool_calls if tc.get("name") == ReadyForStructuredOutputTool.TOOL_NAME), None
+                    )
+                regular_calls = [tc for tc in tool_calls if tc is not ready_call]
 
-                # Process each tool call
-                for tool_call in tool_calls:
-                    tool_name = tool_call.get("name")
-                    tool_args = tool_call.get("arguments", {})
-                    tool_id = tool_call.get("id", f"call_{tool_name}_{current_iteration}")
+                for tool_name, tool_id, result in await self._execute_tool_calls(
+                    regular_calls, prepared_tools, current_iteration
+                ):
+                    self.context.add_tool_result(tool_name, result, tool_id, conversation_id)
 
-                    logger.info(f"Processing tool call: {tool_name} with args: {tool_args}")
-
-                    # Check if this is the ready signal for structured output
-                    if tool_name == ReadyForStructuredOutputTool.TOOL_NAME and ready_signal_tool:
-                        logger.info("LLM signaled readiness for structured output, switching to parsing API")
-                        structured_output_ready = True
-
-                        # Add the tool result to context
-                        result = await ready_signal_tool.execute(**tool_args)
-                        self.context.add_tool_result(tool_name, result, tool_id, conversation_id)
-
-                        # Break the tool loop and trigger structured generation
-                        break
-
-                    # Find the tool by name in the prepared tools
-                    tool = next((t for t in prepared_tools if t.name == tool_name), None)
-
-                    if tool:
-                        try:
-                            result = await tool.execute(**tool_args)
-
-                            self.context.add_tool_result(tool_name, result, tool_id, conversation_id)
-
-                            logger.info(f"Tool {tool_name} executed successfully")
-                        except Exception as e:
-                            error_msg = f"Error executing tool {tool_name}: {str(e)}"
-                            logger.error(error_msg)
-                            self.context.add_tool_result(
-                                tool_name,
-                                {"error": error_msg},
-                                tool_id,
-                                conversation_id,
-                            )
-                    else:
-                        error_msg = f"Tool {tool_name} not found"
-                        logger.error(error_msg)
-                        self.context.add_tool_result(tool_name, {"error": error_msg}, tool_id, conversation_id)
+                if ready_call is not None:
+                    logger.info("LLM signaled readiness for structured output, switching to parsing API")
+                    structured_output_ready = True
+                    tool_id = (
+                        ready_call.get("id") or f"call_{ReadyForStructuredOutputTool.TOOL_NAME}_{current_iteration}"
+                    )
+                    result = await ready_signal_tool.execute(**(ready_call.get("arguments") or {}))
+                    self.context.add_tool_result(ready_call.get("name"), result, tool_id, conversation_id)
 
                 # If the ready signal was detected, generate structured output
                 if structured_output_ready:
@@ -456,6 +502,43 @@ class LLMBehaviour(CyclicBehaviour):
             await self._end_conversation(conversation_id, ConversationState.COMPLETED)
 
         await self._send_response(final_response, msg, conversation_id, structured_response)
+
+    async def _execute_tool_calls(
+        self, tool_calls: List[Dict[str, Any]], tools: List[LLMTool], iteration: int
+    ) -> List[Tuple[str, str, Any]]:
+        """
+        Execute the tool calls of one LLM turn.
+
+        Returns:
+            (tool name, tool call id, result) for each call, in the order of ``tool_calls``.
+            A failing or unknown tool gives ``{"error": ...}`` as its result.
+        """
+
+        async def run_one(tool_call: Dict[str, Any]) -> Tuple[str, str, Any]:
+            tool_name = tool_call.get("name")
+            tool_args = tool_call.get("arguments") or {}
+            tool_id = tool_call.get("id") or f"call_{tool_name}_{iteration}"
+            logger.info(f"Processing tool call: {tool_name} with args: {tool_args}")
+
+            tool = next((t for t in tools if t.name == tool_name), None)
+            if tool is None:
+                error_msg = f"Tool {tool_name} not found"
+                logger.error(error_msg)
+                return tool_name, tool_id, {"error": error_msg}
+            try:
+                result = await tool.execute(**tool_args)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                error_msg = f"Error executing tool {tool_name}: {str(e)}"
+                logger.error(error_msg)
+                return tool_name, tool_id, {"error": error_msg}
+            logger.info(f"Tool {tool_name} executed successfully")
+            return tool_name, tool_id, result
+
+        if self.parallel_tool_calls and len(tool_calls) > 1:
+            return list(await asyncio.gather(*(run_one(tc) for tc in tool_calls)))
+        return [await run_one(tc) for tc in tool_calls]
 
     async def _send_response(
         self, response: str, original_msg: Message, conversation_id: str, structured_data: Optional[Any] = None

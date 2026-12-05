@@ -1,10 +1,12 @@
 """Streamable HTTP adapter for MCP tools."""
 
 import logging
+from typing import Optional
 
 from mcp.types import Tool
 
 from ..config import StreamableHttpServerConfig
+from ..session import MCPSession
 from .base import MCPToolAdapter
 
 logger = logging.getLogger(__name__)
@@ -19,7 +21,7 @@ class StreamableHttpMCPToolAdapter(MCPToolAdapter):
     the traditional SSE transport.
     """
 
-    def __init__(self, server_config: StreamableHttpServerConfig, tool: Tool):
+    def __init__(self, server_config: StreamableHttpServerConfig, tool: Tool, session: Optional[MCPSession] = None):
         """Initialize the Streamable HTTP MCP tool adapter.
 
         Args:
@@ -29,7 +31,7 @@ class StreamableHttpMCPToolAdapter(MCPToolAdapter):
         if not isinstance(server_config, StreamableHttpServerConfig):
             raise TypeError(f"Expected StreamableHttpServerConfig, got {type(server_config)}")
 
-        super().__init__(server_config=server_config, tool=tool)
+        super().__init__(server_config=server_config, tool=tool, session=session)
 
         # Override the name with a more descriptive one
         self.name = f"{self.server_config.name}_{self.tool.name}"

@@ -18,7 +18,12 @@ LLMBehaviour(
     max_interactions_per_conversation: Optional[int] = None,
     on_conversation_end: Optional[Callable[[str, str], None]] = None,
     tools: Optional[List[LLMTool]] = None,
-    output_schema: Optional[Type[BaseModel]] = None
+    output_schema: Optional[Type[BaseModel]] = None,
+    soft_timeout: Optional[float] = None,
+    hard_timeout: Optional[float] = None,
+    max_tool_iterations: int = 20,
+    concurrent_conversations: bool = True,
+    parallel_tool_calls: bool = True
 )
 ```
 
@@ -33,6 +38,10 @@ LLMBehaviour(
 - `on_conversation_end` - End callback
 - `tools` - Available tools
 - `output_schema` - Optional Pydantic `BaseModel` class for [structured output](../../guides/structured-output.md)
+- `soft_timeout` / `hard_timeout` - Time limits for processing a message (see `LLMAgent`)
+- `max_tool_iterations` - LLM turns with tool calls per message before a final answer is forced
+- `concurrent_conversations` - Process each message in its own task (one at a time per conversation)
+- `parallel_tool_calls` - Run the tool calls of one LLM turn concurrently
 
 ### Methods
 
@@ -69,14 +78,23 @@ Get conversation state.
 state = behaviour.get_conversation_state("user1_session")
 ```
 
+#### wait_pending()
+
+Wait until every message received so far has been processed (useful in tests and for
+a graceful shutdown). When the behaviour ends, the messages still in progress are cancelled.
+
+```python
+await behaviour.wait_pending()
+```
+
 ### Processing Loop
 
 The behaviour automatically:
 
-1. Receives XMPP messages
+1. Receives XMPP messages (each one is processed in its own task; messages of the same conversation in order)
 2. Updates conversation context
 3. Calls LLM provider
-4. Executes requested tools
+4. Executes requested tools (concurrently when the LLM asks for several in one turn)
 5. If `output_schema` is set with tools, handles the two-phase structured output pattern (see [Structured Output guide](../../guides/structured-output.md))
 6. Routes responses
 
@@ -120,11 +138,9 @@ async def run(self):
     if not msg:
         return
 
-    # Update context
-    self.context.add_message(msg, conversation_id)
-
-    # Process with LLM
-    await self._process_message_with_llm(msg, conversation_id)
+    conversation_id = generate_conversation_id(msg)
+    # Each message in its own task; a lock per conversation keeps its messages in order
+    asyncio.create_task(self._handle_message(msg, conversation_id))
 ```
 
 ### Tool Execution Loop
@@ -132,20 +148,22 @@ async def run(self):
 ```python
 async def _process_message_with_llm(self, msg, conversation_id):
     """Process message with tool execution."""
-    max_iterations = 20
     current_iteration = 0
 
-    while current_iteration < max_iterations:
-        response = await self.provider.get_llm_response(self.context, self.tools)
+    while current_iteration < self.max_tool_iterations:
+        response = await self.provider.get_llm_response(self.context, self.tools, conversation_id)
         tool_calls = response.get('tool_calls', [])
 
         if not tool_calls:
             # Final response
             break
 
-        # Execute tools
-        for tool_call in tool_calls:
-            await self._execute_tool(tool_call)
+        # Keep the assistant message as the model returned it (text, thought signatures...)
+        self.context.add_message_dict(response["assistant_message"], conversation_id)
+
+        # Execute the tools concurrently; results keep the order of the calls
+        for name, call_id, result in await self._execute_tool_calls(tool_calls, self.tools, current_iteration):
+            self.context.add_tool_result(name, result, call_id, conversation_id)
 
         current_iteration += 1
 ```

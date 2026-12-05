@@ -1,8 +1,20 @@
 """Utilities for managing conversation identifiers."""
 
 import uuid
+from contextvars import ContextVar
+from typing import Optional
 
 from spade.message import Message
+
+#: Conversation being processed by the current asyncio task. Each conversation
+#: runs in its own task, so tools and providers read the right one even when
+#: several conversations are processed at the same time.
+_current_conversation_id: ContextVar[Optional[str]] = ContextVar("spade_llm_conversation_id", default=None)
+
+
+def get_current_conversation_id() -> Optional[str]:
+    """Return the id of the conversation processed by the current task, if any."""
+    return _current_conversation_id.get()
 
 
 def generate_unique_id(prefix: str = "session") -> str:

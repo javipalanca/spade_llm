@@ -423,3 +423,31 @@ class TestLLMToolEdgeCases:
 
         result = await tool.execute()
         assert result is None
+
+
+class TestLLMToolAsyncCallables:
+    @pytest.mark.asyncio
+    async def test_object_with_async_call_is_awaited(self):
+        class Searcher:
+            async def __call__(self, query: str) -> str:
+                return f"found {query}"
+
+        tool = LLMTool(name="search", description="", parameters={"type": "object", "properties": {}}, func=Searcher())
+
+        assert await tool.execute(query="spade") == "found spade"
+
+    @pytest.mark.asyncio
+    async def test_functools_partial_of_async_function(self):
+        import functools
+
+        async def greet(greeting: str, name: str) -> str:
+            return f"{greeting} {name}"
+
+        tool = LLMTool(
+            name="greet",
+            description="",
+            parameters={"type": "object", "properties": {}},
+            func=functools.partial(greet, "hola"),
+        )
+
+        assert await tool.execute(name="mundo") == "hola mundo"

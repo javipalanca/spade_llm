@@ -788,3 +788,19 @@ class TestEdgeCasesAndErrorHandling:
 
         # Should route to coordinator since no original requester
         assert result == str(agent.jid)
+
+
+class TestCoordinatorProcessesOneMessageAtATime:
+    def test_coordinator_behaviour_is_serial(self):
+        """The coordination tools read subagent replies from the mailbox during the LLM turn."""
+        provider = Mock()
+        agent = CoordinatorAgent(
+            jid="coordinator@localhost",
+            password="password",
+            subagent_ids=["a@localhost"],
+            provider=provider,
+            concurrent_conversations=True,
+            parallel_tool_calls=True,
+        )
+        assert agent.llm_behaviour.concurrent_conversations is False
+        assert agent.llm_behaviour.parallel_tool_calls is False

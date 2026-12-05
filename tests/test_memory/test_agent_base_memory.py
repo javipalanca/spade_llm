@@ -6,7 +6,7 @@ import sys
 import tempfile
 from datetime import datetime, timedelta
 from typing import List
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
@@ -827,7 +827,7 @@ class TestAgentBaseMemoryCompatibility:
         assert "User likes Python" in summary
         assert "User works in the morning" in summary
 
-    def test_get_context_summary_async_context(self, mock_backend, sample_agent_id):
+    async def test_get_context_summary_async_context(self, mock_backend, sample_agent_id):
         """Test get_context_summary in async context returns simple format."""
         memory = AgentBaseMemory(agent_id=sample_agent_id, backend=mock_backend)
 
@@ -837,16 +837,12 @@ class TestAgentBaseMemoryCompatibility:
             )
         ]
 
-        # Mock the event loop to simulate async context
-        mock_loop = Mock()
-        mock_loop.is_running.return_value = True
+        # Called from a coroutine: a running event loop
+        summary = memory.get_context_summary(memories)
 
-        with patch("asyncio.get_event_loop", return_value=mock_loop):
-            summary = memory.get_context_summary(memories)
-
-            assert summary is not None
-            assert "My memories:" in summary
-            assert "User likes Python" in summary
+        assert summary is not None
+        assert "My memories:" in summary
+        assert "User likes Python" in summary
 
 
 class TestAgentBaseMemoryEdgeCases:

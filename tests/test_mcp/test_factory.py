@@ -33,13 +33,13 @@ class TestGetMCPServerTools:
 
         # Mock MCPSession
         with patch("spade_llm.mcp.factory.MCPSession") as mock_session_class:
-            mock_session = Mock()
+            mock_session = Mock(close=AsyncMock())
             mock_session.get_tools = AsyncMock(return_value=mock_tools)
             mock_session_class.return_value = mock_session
 
             # Mock StdioMCPToolAdapter
             with patch("spade_llm.mcp.factory.StdioMCPToolAdapter") as mock_adapter:
-                mock_adapter.side_effect = lambda config, tool: Mock(spec=LLMTool, name=f"adapter_{tool.name}")
+                mock_adapter.side_effect = lambda config, tool, session: Mock(spec=LLMTool, name=f"adapter_{tool.name}")
 
                 result = await get_mcp_server_tools(server_config)
 
@@ -51,8 +51,8 @@ class TestGetMCPServerTools:
 
                 # Should create adapters for each tool
                 assert mock_adapter.call_count == 2
-                mock_adapter.assert_any_call(server_config, mock_tool1)
-                mock_adapter.assert_any_call(server_config, mock_tool2)
+                mock_adapter.assert_any_call(server_config, mock_tool1, mock_session)
+                mock_adapter.assert_any_call(server_config, mock_tool2, mock_session)
 
                 # Should return list of adapted tools
                 assert len(result) == 2
@@ -69,7 +69,7 @@ class TestGetMCPServerTools:
         server_config = SseServerConfig(name="sse_server", url="https://example.com/sse")
 
         with patch("spade_llm.mcp.factory.MCPSession") as mock_session_class:
-            mock_session = Mock()
+            mock_session = Mock(close=AsyncMock())
             mock_session.get_tools = AsyncMock(return_value=[mock_tool])
             mock_session_class.return_value = mock_session
 
@@ -79,7 +79,7 @@ class TestGetMCPServerTools:
                 result = await get_mcp_server_tools(server_config)
 
                 # Should use SSE adapter
-                mock_adapter.assert_called_once_with(server_config, mock_tool)
+                mock_adapter.assert_called_once_with(server_config, mock_tool, mock_session)
 
                 assert len(result) == 1
 
@@ -89,7 +89,7 @@ class TestGetMCPServerTools:
         server_config = StdioServerConfig(name="error_server", command="python")
 
         with patch("spade_llm.mcp.factory.MCPSession") as mock_session_class:
-            mock_session = Mock()
+            mock_session = Mock(close=AsyncMock())
             mock_session.get_tools = AsyncMock(side_effect=Exception("Session error"))
             mock_session_class.return_value = mock_session
 
@@ -102,7 +102,7 @@ class TestGetMCPServerTools:
         server_config = StdioServerConfig(name="empty_server", command="python")
 
         with patch("spade_llm.mcp.factory.MCPSession") as mock_session_class:
-            mock_session = Mock()
+            mock_session = Mock(close=AsyncMock())
             mock_session.get_tools = AsyncMock(return_value=[])
             mock_session_class.return_value = mock_session
 
@@ -133,7 +133,7 @@ class TestGetMCPTool:
         server_config = StdioServerConfig(name="test_server", command="python")
 
         with patch("spade_llm.mcp.factory.MCPSession") as mock_session_class:
-            mock_session = Mock()
+            mock_session = Mock(close=AsyncMock())
             mock_session.get_tools = AsyncMock(return_value=mock_tools)
             mock_session_class.return_value = mock_session
 
@@ -143,7 +143,7 @@ class TestGetMCPTool:
                 result = await get_mcp_tool(server_config, "target_tool")
 
                 # Should find and adapt the correct tool
-                mock_adapter.assert_called_once_with(server_config, mock_tool2)
+                mock_adapter.assert_called_once_with(server_config, mock_tool2, mock_session)
                 assert result is not None
 
     @pytest.mark.asyncio
@@ -155,7 +155,7 @@ class TestGetMCPTool:
         server_config = StdioServerConfig(name="test_server", command="python")
 
         with patch("spade_llm.mcp.factory.MCPSession") as mock_session_class:
-            mock_session = Mock()
+            mock_session = Mock(close=AsyncMock())
             mock_session.get_tools = AsyncMock(return_value=[mock_tool])
             mock_session_class.return_value = mock_session
 
@@ -172,7 +172,7 @@ class TestGetMCPTool:
         server_config = SseServerConfig(name="sse_server", url="https://example.com/sse")
 
         with patch("spade_llm.mcp.factory.MCPSession") as mock_session_class:
-            mock_session = Mock()
+            mock_session = Mock(close=AsyncMock())
             mock_session.get_tools = AsyncMock(return_value=[mock_tool])
             mock_session_class.return_value = mock_session
 
@@ -181,7 +181,7 @@ class TestGetMCPTool:
 
                 result = await get_mcp_tool(server_config, "sse_tool")
 
-                mock_adapter.assert_called_once_with(server_config, mock_tool)
+                mock_adapter.assert_called_once_with(server_config, mock_tool, mock_session)
                 assert result is not None
 
     @pytest.mark.asyncio
@@ -190,7 +190,7 @@ class TestGetMCPTool:
         server_config = StdioServerConfig(name="error_server", command="python")
 
         with patch("spade_llm.mcp.factory.MCPSession") as mock_session_class:
-            mock_session = Mock()
+            mock_session = Mock(close=AsyncMock())
             mock_session.get_tools = AsyncMock(side_effect=Exception("Connection failed"))
             mock_session_class.return_value = mock_session
 
@@ -369,7 +369,7 @@ class TestMCPFactoryEdgeCases:
         mock_tool.name = "actual_tool"
 
         with patch("spade_llm.mcp.factory.MCPSession") as mock_session_class:
-            mock_session = Mock()
+            mock_session = Mock(close=AsyncMock())
             mock_session.get_tools = AsyncMock(return_value=[mock_tool])
             mock_session_class.return_value = mock_session
 
@@ -387,7 +387,7 @@ class TestMCPFactoryEdgeCases:
         mock_tool.name = ""
 
         with patch("spade_llm.mcp.factory.MCPSession") as mock_session_class:
-            mock_session = Mock()
+            mock_session = Mock(close=AsyncMock())
             mock_session.get_tools = AsyncMock(return_value=[mock_tool])
             mock_session_class.return_value = mock_session
 
@@ -447,7 +447,7 @@ class TestMCPFactoryEdgeCases:
         }
 
         with patch("spade_llm.mcp.factory.MCPSession") as mock_session_class:
-            mock_session = Mock()
+            mock_session = Mock(close=AsyncMock())
             mock_session.get_tools = AsyncMock(return_value=[mock_tool])
             mock_session_class.return_value = mock_session
 
@@ -458,4 +458,4 @@ class TestMCPFactoryEdgeCases:
 
                 # Should handle complex tool structure
                 assert len(result) == 1
-                mock_adapter.assert_called_once_with(server_config, mock_tool)
+                mock_adapter.assert_called_once_with(server_config, mock_tool, mock_session)

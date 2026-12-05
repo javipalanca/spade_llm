@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import sys
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from spade.agent import Agent
 from spade.behaviour import CyclicBehaviour
@@ -81,6 +81,7 @@ class ChatAgent(Agent):
         on_message_received: Optional[Callable[[str, str], None]] = None,
         verbose: bool = False,
         verify_security: bool = False,
+        **kwargs: Any,
     ):
         """
         Initialize the chat agent.
@@ -97,8 +98,9 @@ class ChatAgent(Agent):
                                (receives message_body, sender_jid)
             verbose: Whether to log detailed information
             verify_security: Whether to verify security certificates
+            **kwargs: Other arguments of ``spade.agent.Agent`` (e.g. ``port``).
         """
-        super().__init__(jid, password, verify_security=verify_security)
+        super().__init__(jid, password, verify_security=verify_security, **kwargs)
 
         self.target_agent_jid = target_agent_jid
         self.display_callback = display_callback
@@ -156,7 +158,7 @@ class ChatAgent(Agent):
         if self.on_message_sent:
             self.on_message_sent(message, self.target_agent_jid)
 
-    async def wait_for_response(self, timeout: float = 10.0) -> bool:
+    async def wait_for_response(self, timeout: float = 120.0) -> bool:
         """
         Wait for a response to be received.
 
@@ -188,7 +190,7 @@ class ChatAgent(Agent):
         self,
         input_prompt: str = "> ",
         exit_command: str = "exit",
-        response_timeout: float = 10.0,
+        response_timeout: float = 120.0,
     ):
         """
         Run an interactive chat session with this agent.
@@ -225,7 +227,7 @@ async def run_interactive_chat(
     chat_agent: ChatAgent,
     input_prompt: str = "> ",
     exit_command: str = "exit",
-    response_timeout: float = 10.0,
+    response_timeout: float = 120.0,
 ):
     """
     Run an interactive chat session with the chat agent using synchronized communication.
