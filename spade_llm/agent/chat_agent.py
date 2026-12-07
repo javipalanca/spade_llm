@@ -223,27 +223,40 @@ class ChatAgent(Agent):
 
     def _handle_incoming(self, msg: Message) -> None:
         message_type = msg.get_metadata("message_type")
-        sender = str(msg.sender)
-
         if message_type == "llm_stream":
-            stream_id = msg.get_metadata("stream_id") or ""
-            text = msg.body or ""
-            if stream_id not in self._streams and not self.display_callback and not self.on_stream_chunk:
-                print(f"\nResponse from {msg.sender}: ", end="", flush=True)
-            self._streams[stream_id] = self._streams.get(stream_id, "") + text
-            if self.on_stream_chunk:
-                self.on_stream_chunk(text, sender)
-            elif not self.display_callback:
-                print(text, end="", flush=True)
+            self._handle_stream_chunk(msg)
             return
 
+        sender = str(msg.sender)
         if message_type == "interrupt":
             # A question of the target agent: the next message of the user answers it
             self.pending_question = (sender, msg.thread)
-
         streamed = self._streams.pop(msg.get_metadata("stream_id") or "", None)
+        self._display(msg, message_type, streamed)
+
+        self.last_response = msg
+        self._response_event.set()
+        if self.on_message_received:
+            self.on_message_received(msg.body, sender)
+
+    def _handle_stream_chunk(self, msg: Message) -> None:
+        """A piece of an answer that is being streamed."""
+        sender = str(msg.sender)
+        stream_id = msg.get_metadata("stream_id") or ""
+        text = msg.body or ""
+        printed = not self.display_callback and not self.on_stream_chunk
+        if stream_id not in self._streams and printed:
+            print(f"\nResponse from {msg.sender}: ", end="", flush=True)
+        self._streams[stream_id] = self._streams.get(stream_id, "") + text
+        if self.on_stream_chunk:
+            self.on_stream_chunk(text, sender)
+        elif printed:
+            print(text, end="", flush=True)
+
+    def _display(self, msg: Message, message_type: Optional[str], streamed: Optional[str]) -> None:
+        """Show an answer (or a question): with ``display_callback``, or printed."""
         if self.display_callback:
-            self.display_callback(msg.body, sender)
+            self.display_callback(msg.body, str(msg.sender))
         elif streamed is not None and not self.on_stream_chunk:
             # The answer was printed while it was streamed
             if streamed.strip() == (msg.body or "").strip():
@@ -254,12 +267,6 @@ class ChatAgent(Agent):
             print(f"\nQuestion from {msg.sender}: {msg.body}")
         else:
             print(f"\nResponse from {msg.sender}: '{msg.body}'")
-
-        self.last_response = msg
-        self._response_event.set()
-
-        if self.on_message_received:
-            self.on_message_received(msg.body, sender)
 
     async def run_interactive(
         self,

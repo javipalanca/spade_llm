@@ -39,6 +39,47 @@ def tool_call(
     return {"id": call_id or f"call_{next(_ids)}", "name": name, "arguments": {**(arguments or {}), **kwargs}}
 
 
+def _is_tool_call(response: Any) -> bool:
+    return isinstance(response, dict) and "name" in response and "arguments" in response
+
+
+def _tool_calls_result(tool_calls: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The tool calls of a response, and the assistant message that asks for them."""
+    calls = [dict(tc, id=tc.get("id") or f"call_{next(_ids)}") for tc in tool_calls]
+    return {
+        "tool_calls": calls,
+        "assistant_message": {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": tc["id"],
+                    "type": "function",
+                    "function": {"name": tc["name"], "arguments": json.dumps(tc.get("arguments") or {})},
+                }
+                for tc in calls
+            ],
+        },
+    }
+
+
+def _structured_from_text(text: str, output_schema: Optional[Any]) -> Optional[Any]:
+    """The text parsed with the output schema (a Pydantic model), if it is valid JSON for it."""
+    if output_schema is None or not hasattr(output_schema, "model_validate_json"):
+        return None
+    try:
+        return output_schema.model_validate_json(text)
+    except Exception:
+        return None
+
+
+def _estimated_usage(text: Optional[str], messages: Optional[List[Dict[str, Any]]]) -> Dict[str, int]:
+    """A rough estimate of the tokens: one per word."""
+    output_tokens = len((text or "").split())
+    input_tokens = sum(len(str(m.get("content") or "").split()) for m in messages or [])
+    return {"input_tokens": input_tokens, "output_tokens": output_tokens, "total_tokens": input_tokens + output_tokens}
+
+
 class ScriptedProvider(BaseLLMProvider):
     """
     A provider that returns predefined responses instead of calling an LLM.
@@ -96,49 +137,24 @@ class ScriptedProvider(BaseLLMProvider):
     def _to_result(
         response: Response, output_schema: Optional[Any], messages: Optional[List[Dict[str, Any]]] = None
     ) -> Dict[str, Any]:
+        """The result of an LLM call for a response of the script."""
         result: Dict[str, Any] = {"text": None, "tool_calls": [], "structured": None}
-        if isinstance(response, dict) and "name" in response and "arguments" in response:
+        if _is_tool_call(response):
             response = [response]
         if isinstance(response, list):
-            calls = [dict(tc, id=tc.get("id") or f"call_{next(_ids)}") for tc in response]
-            result["tool_calls"] = calls
-            result["assistant_message"] = {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [
-                    {
-                        "id": tc["id"],
-                        "type": "function",
-                        "function": {"name": tc["name"], "arguments": json.dumps(tc.get("arguments") or {})},
-                    }
-                    for tc in calls
-                ],
-            }
+            result.update(_tool_calls_result(response))
         elif isinstance(response, dict):
             result.update(response)
         elif hasattr(response, "model_dump"):
             result["structured"] = response
         else:
             text = "" if response is None else str(response)
-            if output_schema is not None and hasattr(output_schema, "model_validate_json"):
-                try:
-                    result["structured"] = output_schema.model_validate_json(text)
-                    return result
-                except Exception:
-                    pass
+            structured = _structured_from_text(text, output_schema)
+            if structured is not None:
+                result["structured"] = structured
+                return result
             result["text"] = text
-
-        # A rough estimate: one token per word
-        output_tokens = len((result.get("text") or "").split())
-        input_tokens = sum(len(str(m.get("content") or "").split()) for m in messages or [])
-        result.setdefault(
-            "usage",
-            {
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "total_tokens": input_tokens + output_tokens,
-            },
-        )
+        result.setdefault("usage", _estimated_usage(result.get("text"), messages))
         return result
 
     async def get_llm_response(
