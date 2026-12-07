@@ -177,7 +177,7 @@ class TestMemoryLimit:
     @pytest.mark.asyncio
     async def test_conversations_in_progress_are_not_evicted(self):
         behaviour = make_behaviour(max_conversations=1)
-        behaviour._conversation_locks["busy"] = (None, 1)
-        behaviour._touch("busy")
-        await process(behaviour, "hi", thread="other")
-        assert "busy" in behaviour._recent_conversations
+        behaviour.conversations.touch("busy")
+        async with behaviour.conversations.scope("busy"):  # a message of "busy" is being processed
+            await process(behaviour, "hi", thread="other")
+            assert "busy" in behaviour.conversations.recent()

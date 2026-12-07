@@ -107,6 +107,7 @@ class ConversationState:
     ERROR = "error"
     TIMEOUT = "timeout"
     MAX_INTERACTIONS_REACHED = "max_interactions_reached"
+    INTERRUPTED = "interrupted"  # waiting for the answer to an interrupt
 ```
 
 ### Example
@@ -129,6 +130,20 @@ agent.add_behaviour(behaviour)
 
 ## Internal Architecture
 
+`LLMBehaviour` orchestrates the processing of each message and delegates the work to
+four components, each in its own module of `spade_llm.behaviour`:
+
+| Attribute | Class | Responsibility |
+|---|---|---|
+| `behaviour.conversations` | `conversations.ConversationManager` | State, per-conversation data and usage of each conversation; one lock per conversation; loading and saving in the `ConversationStore`; the `max_conversations` limit |
+| `behaviour.model` | `model_client.ModelClient` | Each LLM call: `before_model`/`after_model` hooks, the `chat` span, streaming and usage |
+| `behaviour.tool_runner` | `tool_runner.ToolRunner` | The tool calls of each LLM turn (concurrently): `before_tool`/`after_tool` hooks, the `execute_tool` span, approvals and resumes |
+| `behaviour.interrupts` | `interrupts.InterruptManager` | The conversations waiting for an answer: questions, saving them in the store and accepting the answers |
+
+The settings of the components can still be read and changed on the behaviour
+(`behaviour.provider`, `behaviour.hooks`, `behaviour.parallel_tool_calls`,
+`behaviour.conversation_store`...).
+
 ### Message Processing Flow
 
 ```python
@@ -143,41 +158,22 @@ async def run(self):
     asyncio.create_task(self._handle_message(msg, conversation_id))
 ```
 
-### Tool Execution Loop
-
-```python
-async def _process_message_with_llm(self, msg, conversation_id):
-    """Process message with tool execution."""
-    current_iteration = 0
-
-    while current_iteration < self.max_tool_iterations:
-        response = await self.provider.get_llm_response(self.context, self.tools, conversation_id)
-        tool_calls = response.get('tool_calls', [])
-
-        if not tool_calls:
-            # Final response
-            break
-
-        # Keep the assistant message as the model returned it (text, thought signatures...)
-        self.context.add_message_dict(response["assistant_message"], conversation_id)
-
-        # Execute the tools concurrently; results keep the order of the calls
-        for name, call_id, result in await self._execute_tool_calls(tool_calls, self.tools, current_iteration):
-            self.context.add_tool_result(name, result, call_id, conversation_id)
-
-        current_iteration += 1
-```
+For each message the behaviour checks the limits of the conversation, applies the input
+guardrails, adds the message to the context and runs the tool loop: it calls the LLM
+(`behaviour.model`) and runs the tools it asks for (`behaviour.tool_runner`) until the LLM
+gives an answer, or a final answer is forced (`max_tool_iterations`, `soft_timeout`). Then
+it runs the `after_agent` hooks and the output guardrails and sends the answer.
 
 ### Conversation Lifecycle
 
 ```python
-def _end_conversation(self, conversation_id: str, reason: str):
-    """End conversation and cleanup."""
-    self._active_conversations[conversation_id]["state"] = reason
-
-    if self.on_conversation_end:
-        self.on_conversation_end(conversation_id, reason)
+behaviour.get_conversation_state("user1_session")   # {"state": "active", "interaction_count": 3, ...}
+behaviour.reset_conversation("user1_session")       # start it again, beyond its limits
+behaviour.forget_conversation("user1_session")      # remove it from memory
 ```
+
+When a conversation ends (termination marker, limit, timeout or error) its state changes
+and `on_conversation_end(conversation_id, reason)` is called.
 
 ## Advanced Usage
 
@@ -228,13 +224,8 @@ The behaviour handles various error conditions:
 - **Timeout Errors**: Response timeouts
 - **Conversation Limits**: Max interaction limits
 
-```python
-try:
-    await behaviour._process_message_with_llm(msg, conv_id)
-except Exception as e:
-    logger.error(f"Processing error: {e}")
-    await behaviour._end_conversation(conv_id, ConversationState.ERROR)
-```
+Errors do not stop the behaviour: the sender receives a short error message, the
+conversation ends with the state `error` and the details are logged.
 
 ## RetrievalBehaviour
 

@@ -96,7 +96,7 @@ class TestConcurrentConversations:
         second_prompt = provider.prompts[1]
         assert [m["content"] for m in second_prompt] == ["first", "answer to first", "second"]
         # The per-conversation lock is released and forgotten
-        assert behaviour._conversation_locks == {}
+        assert not behaviour.conversations.has_busy()
 
     @pytest.mark.asyncio
     async def test_serial_mode_waits_for_each_message(self):
