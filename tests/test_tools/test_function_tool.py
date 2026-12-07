@@ -8,7 +8,8 @@ from pydantic import BaseModel, Field
 
 from spade_llm import LLMTool, ToolContext, tool
 from spade_llm.interrupts import Interrupt
-from spade_llm.tools.function_tool import FunctionTool, _parse_docstring
+from spade_llm.tools.docstrings import parse_docstring
+from spade_llm.tools.function_tool import FunctionTool
 
 
 class Address(BaseModel):
@@ -216,7 +217,7 @@ class TestInterrupt:
 
 class TestParseDocstring:
     def test_google_style(self):
-        description, params = _parse_docstring(
+        description, params = parse_docstring(
             """Summary line.
 
             More details.
@@ -237,7 +238,7 @@ class TestParseDocstring:
         assert params == {"a": "First.", "b": "Second, on two lines."}
 
     def test_sphinx_style(self):
-        description, params = _parse_docstring(
+        description, params = parse_docstring(
             """Summary.
 
             :param a: First.
@@ -250,4 +251,4 @@ class TestParseDocstring:
         assert params == {"a": "First.", "b": "Second continued."}
 
     def test_empty(self):
-        assert _parse_docstring(None) == ("", {})
+        assert parse_docstring(None) == ("", {})

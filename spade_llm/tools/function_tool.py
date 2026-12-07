@@ -8,13 +8,14 @@ import logging
 import re
 import typing
 from dataclasses import dataclass
-from typing import Annotated, Any, Callable, Dict, Optional, Tuple, Union, overload
+from typing import Annotated, Any, Callable, Dict, Optional, Union, overload
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 from pydantic.fields import FieldInfo
 
 from ..hooks import CallbackContext
 from ..interrupts import Interrupt
+from .docstrings import parse_docstring
 from .llm_tool import LLMTool
 
 logger = logging.getLogger("spade_llm.tools")
@@ -87,60 +88,6 @@ def _is_context_param(annotation: Any) -> bool:
     return inspect.isclass(annotation) and issubclass(annotation, _SPECIAL_TYPES)
 
 
-def _parse_docstring(doc: Optional[str]) -> Tuple[str, Dict[str, str]]:
-    """
-    Split a docstring into its description and the descriptions of its arguments.
-
-    Understands Google style (``Args:`` sections) and Sphinx style (``:param x:``).
-    """
-    if not doc:
-        return "", {}
-    doc = inspect.cleandoc(doc)
-    params: Dict[str, str] = {}
-
-    for match in re.finditer(r"^:param\s+(?:[^:]*\s)?(\w+):\s*(.+(?:\n(?!:)[ \t]+.+)*)", doc, re.M):
-        params[match.group(1)] = " ".join(match.group(2).split())
-
-    description_lines = []
-    section_re = re.compile(r"^(Args|Arguments|Parameters|Returns?|Raises|Yields?|Examples?|Notes?):\s*$")
-    section = None  # current Google-style section
-    in_field = False  # inside a Sphinx ":param:" field
-    current = None
-    args_indent = None
-    for line in doc.splitlines():
-        stripped = line.strip()
-        indent = len(line) - len(line.lstrip())
-        header = section_re.match(stripped)
-        if header and indent == 0:
-            section, current, args_indent, in_field = header.group(1), None, None, False
-            continue
-        if stripped.startswith(":") and indent == 0:
-            section, in_field = None, True
-            continue
-        if in_field and (indent > 0 or not stripped):
-            continue
-        in_field = False
-        if section is not None and stripped and indent == 0:
-            section = None  # back to free text
-        if section in ("Args", "Arguments", "Parameters"):
-            if not stripped:
-                continue
-            arg = re.match(r"^(\w+)\s*(?:\([^)]*\))?\s*:\s*(.*)$", stripped)
-            if arg and (args_indent is None or indent == args_indent):
-                args_indent, current = indent, arg.group(1)
-                params[current] = arg.group(2).strip()
-            elif current:
-                params[current] = f"{params[current]} {stripped}".strip()
-            continue
-        if section is not None and indent > 0:
-            continue  # body of Returns, Raises, Examples...
-        section = None
-        description_lines.append(line)
-
-    description = "\n".join(description_lines).strip()
-    return description, params
-
-
 def _clean_schema(schema: Any) -> Any:
     """Remove the ``title`` entries Pydantic adds (noise for the LLM)."""
     if isinstance(schema, dict):
@@ -194,7 +141,7 @@ class FunctionTool(LLMTool):
             requires_approval: If True (or a function of the arguments returning True),
                 the agent asks for approval before running the tool (see ``interrupt_to``).
         """
-        doc_description, param_docs = _parse_docstring(inspect.getdoc(func))
+        doc_description, param_docs = parse_docstring(inspect.getdoc(func))
         self.requires_approval = requires_approval
         self.context_param: Optional[str] = None
         self._original = func
