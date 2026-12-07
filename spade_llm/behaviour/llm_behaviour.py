@@ -29,6 +29,7 @@ from ..tracing import extract_trace_context, inject_trace_context, start_span
 from ..usage import Usage
 from ..utils import generate_conversation_id
 from ..utils.conversation_utils import _current_conversation_id
+from ..utils.delegation import Delegated
 from .conversations import ConversationManager, ConversationState
 from .interrupts import ConversationInterrupted, InterruptAnswerTemplate, InterruptManager, original_message
 from .model_client import ModelClient
@@ -49,25 +50,6 @@ FALLBACK_RESPONSE = "I'm sorry, I couldn't complete this request properly. Pleas
 
 # The recipients of an answer, the transformation of its text and its extra metadata
 Route = Tuple[List[str], Optional[Callable[[str], str]], Dict[str, Any]]
-
-
-class _Delegated:
-    """A setting of the behaviour kept by one of its components (``component.name``)."""
-
-    def __init__(self, component: str, name: Optional[str] = None):
-        self.component = component
-        self.name = name
-
-    def __set_name__(self, owner: type, name: str) -> None:
-        self.name = self.name or name
-
-    def __get__(self, behaviour: Any, owner: Optional[type] = None) -> Any:
-        if behaviour is None:
-            return self
-        return getattr(getattr(behaviour, self.component), self.name)
-
-    def __set__(self, behaviour: Any, value: Any) -> None:
-        setattr(getattr(behaviour, self.component), self.name, value)
 
 
 class LLMBehaviour(CyclicBehaviour):
@@ -95,14 +77,14 @@ class LLMBehaviour(CyclicBehaviour):
       conversations waiting for an answer
     """
 
-    provider = _Delegated("model")
-    stream_interval = _Delegated("model")
-    parallel_tool_calls = _Delegated("tool_runner", "parallel")
-    conversation_store = _Delegated("conversations", "store")
-    max_conversations = _Delegated("conversations")
-    on_conversation_end = _Delegated("conversations", "on_end")
-    interrupt_to = _Delegated("interrupts")
-    on_interrupt = _Delegated("interrupts")
+    provider = Delegated("model")
+    stream_interval = Delegated("model")
+    parallel_tool_calls = Delegated("tool_runner", "parallel")
+    conversation_store = Delegated("conversations", "store")
+    max_conversations = Delegated("conversations")
+    on_conversation_end = Delegated("conversations", "on_end")
+    interrupt_to = Delegated("interrupts")
+    on_interrupt = Delegated("interrupts")
 
     def __init__(
         self,

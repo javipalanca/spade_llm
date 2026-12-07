@@ -39,6 +39,7 @@
 - `ChatAgent` started a new conversation with every message (the messages had no thread), so the target agent did not remember the session. Now a session is one conversation (`thread`).
 - `ChatAgent` no longer polls: it waits for the messages to send and for the answers, and stops at once.
 - The human expert web interface sends the answer in the `<thread>` element, so persistent questions are matched.
+- `LLMAgent.add_input_guardrail()`/`add_output_guardrail()` added the guardrail twice when the agent was created with guardrails. The settings of `LLMAgent` (`reply_to`, `soft_timeout`, `output_schema`, guardrails...) are now kept only by its behaviour, so changing them on the agent takes effect.
 
 ### Changed
 

@@ -425,3 +425,37 @@ class TestLLMAgentP0Regressions:
         spade_stop.assert_awaited_once()
         shared.close.assert_awaited_once()
         other.close.assert_awaited_once()
+
+
+class TestLLMAgentSettings:
+    """The settings of the agent are kept by its behaviour: there is one copy of each."""
+
+    def test_settings_changed_on_the_agent_are_used_by_the_behaviour(self, mock_llm_provider):
+        agent = LLMAgent(jid="test@localhost", password="password", provider=mock_llm_provider)
+        hooks = agent.hooks
+
+        agent.reply_to = "other@localhost"
+        agent.soft_timeout = 5
+        agent.termination_markers = ["<BYE>"]
+
+        assert agent.llm_behaviour.reply_to == "other@localhost"
+        assert agent.llm_behaviour.soft_timeout == 5
+        assert agent.llm_behaviour.termination_markers == ["<BYE>"]
+        assert agent.hooks is hooks is agent.llm_behaviour.hooks
+
+    def test_added_guardrails_are_applied_once(self, mock_llm_provider):
+        from spade_llm.guardrails import KeywordGuardrail
+
+        first = KeywordGuardrail("first", blocked_keywords=["a"])
+        agent = LLMAgent(
+            jid="test@localhost", password="password", provider=mock_llm_provider, input_guardrails=[first]
+        )
+        second = KeywordGuardrail("second", blocked_keywords=["b"])
+        third = KeywordGuardrail("third", blocked_keywords=["c"])
+
+        agent.add_input_guardrail(second)
+        agent.add_output_guardrail(third)
+
+        assert agent.input_guardrails == [first, second]
+        assert agent.llm_behaviour.input_guardrails == [first, second]
+        assert agent.output_guardrails == [third]
