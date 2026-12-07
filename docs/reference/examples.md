@@ -16,8 +16,12 @@ OPENAI_API_KEY=sk-... python examples/02_tools.py --model openai/gpt-4o-mini
 python examples/02_tools.py --model ollama/llama3.2
 ```
 
-Each example says which LLM it uses when it starts. `SPADE_LLM_MODEL=...` works as a
-default for `--model`.
+`--base-url` is the URL of the API when it is not the default one of the provider,
+e.g. `--model ollama/llama3.2 --base-url http://gpu-server:11434` or an OpenAI-compatible
+server with `--model openai/my-model --base-url http://localhost:8000/v1`.
+
+Each example says which LLM it uses when it starts. `SPADE_LLM_MODEL` and
+`SPADE_LLM_BASE_URL` work as defaults for `--model` and `--base-url`.
 
 | Example | What it shows |
 |---|---|

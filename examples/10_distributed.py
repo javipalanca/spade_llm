@@ -96,7 +96,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=5222, help="client port of the XMPP server")
     add_model_argument(parser)
     args = parser.parse_args()
-    use_model(args.model, announce=args.role != "assistant")
+    use_model(args.model, args.base_url, announce=args.role != "assistant")
 
     if args.role == "assistant":
         spade.run(run_assistant(args.domain, args.port))

@@ -8,6 +8,13 @@ with the answers an LLM would give. To use a real model, give a LiteLLM model na
     OPENAI_API_KEY=... python examples/02_tools.py --model openai/gpt-4o-mini
     python examples/02_tools.py --model ollama/llama3.2
     SPADE_LLM_MODEL=openai/gpt-4o-mini python examples/02_tools.py
+
+``--base-url`` (or ``SPADE_LLM_BASE_URL``) is the URL of the API, for servers
+that are not the default one of the provider: Ollama or vLLM in another
+machine, an OpenAI-compatible proxy...::
+
+    python examples/02_tools.py --model ollama/llama3.2 --base-url http://gpu-server:11434
+    python examples/02_tools.py --model openai/my-model --base-url http://localhost:8000/v1
 """
 
 import argparse
@@ -25,8 +32,14 @@ MODEL_HELP = (
 
 
 def add_model_argument(parser: argparse.ArgumentParser) -> None:
-    """Add ``--model`` to the arguments of an example."""
+    """Add ``--model`` and ``--base-url`` to the arguments of an example."""
     parser.add_argument("--model", default=os.environ.get("SPADE_LLM_MODEL"), help=MODEL_HELP)
+    parser.add_argument(
+        "--base-url",
+        default=os.environ.get("SPADE_LLM_BASE_URL"),
+        help="URL of the API of the model, e.g. http://localhost:11434 (default: SPADE_LLM_BASE_URL, "
+        "or the URL of the provider)",
+    )
 
 
 def choose_llm() -> None:
@@ -36,18 +49,21 @@ def choose_llm() -> None:
         description=main_module.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     add_model_argument(parser)
-    use_model(parser.parse_args().model)
+    args = parser.parse_args()
+    use_model(args.model, args.base_url)
 
 
-def use_model(model: Optional[str], announce: bool = True) -> None:
-    """Use a real LLM (a LiteLLM model name) or, with ``None``, the scripted answers."""
-    if model:
-        os.environ["SPADE_LLM_MODEL"] = model  # also for the processes the example starts
-    else:
-        os.environ.pop("SPADE_LLM_MODEL", None)
+def use_model(model: Optional[str], base_url: Optional[str] = None, announce: bool = True) -> None:
+    """Use a real LLM (a LiteLLM model name, at ``base_url``) or, with ``None``, the scripted answers."""
+    # In the environment, also for the processes the example starts
+    for name, value in (("SPADE_LLM_MODEL", model), ("SPADE_LLM_BASE_URL", base_url)):
+        if value:
+            os.environ[name] = value
+        else:
+            os.environ.pop(name, None)
     if announce:
         if model:
-            print(f"LLM: {model}\n")
+            print(f"LLM: {model}" + (f" at {base_url}" if base_url else "") + "\n")
         else:
             print("LLM: scripted answers (use --model to try a real LLM, e.g. --model openai/gpt-4o-mini)\n")
 
@@ -62,7 +78,7 @@ def make_provider(script: Iterable[Any] = (), default: Any = "OK", stream_delay:
         import litellm
 
         litellm.suppress_debug_info = True  # no "Give Feedback / Get Help" lines in the output
-        return LLMProvider(model=model)
+        return LLMProvider(model=model, base_url=os.environ.get("SPADE_LLM_BASE_URL"))
     return ScriptedProvider(script, default=default, stream_delay=stream_delay)
 
 
