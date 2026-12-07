@@ -84,8 +84,9 @@ def test_chat_with_memory_streaming_and_approval(tmp_path):
                 on_stream_chunk=lambda text, sender: chunks.append(text),
                 display_callback=lambda body, sender: answers.append(body),
             )
-            await assistant.start()
-            await chat.start()
+            # The embedded server may take a while to start on slow CI machines
+            await assistant.start(timeout=60)
+            await chat.start(timeout=60)
 
             replies = [await chat.ask("I am Ana", timeout=60), await chat.ask("What is my name?", timeout=60)]
             question = await chat.ask("Delete a.txt", timeout=60)
