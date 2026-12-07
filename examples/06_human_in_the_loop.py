@@ -13,7 +13,7 @@ Run it::
 """
 
 import spade
-from example_utils import make_provider, quiet
+from example_utils import choose_llm, make_provider, quiet
 
 from spade_llm import ChatAgent, LLMAgent, ToolContext, tool, tool_call
 
@@ -69,4 +69,5 @@ async def main():
 
 
 if __name__ == "__main__":
+    choose_llm()
     spade.run(main(), embedded_xmpp_server=True)

@@ -23,7 +23,7 @@ import asyncio
 import sys
 
 import spade
-from example_utils import make_provider, quiet
+from example_utils import add_model_argument, make_provider, quiet, use_model
 
 from spade_llm import ChatAgent, LLMAgent, tool, tool_call
 
@@ -66,15 +66,23 @@ async def run_user(domain: str, port: int, questions) -> None:
     await user.stop()
 
 
+async def wait_until_ready(child: asyncio.subprocess.Process) -> None:
+    """Wait for the READY line of the assistant process."""
+    while True:
+        line = await child.stdout.readline()
+        if not line:
+            raise RuntimeError("The assistant process did not start")
+        if line.strip() == b"READY":
+            return
+
+
 async def run_all(port: int) -> None:
     """The assistant in a child process, the user here; both through the XMPP server."""
     child = await asyncio.create_subprocess_exec(
         sys.executable, __file__, "--role", "assistant", "--port", str(port), stdout=asyncio.subprocess.PIPE
     )
     try:
-        line = await asyncio.wait_for(child.stdout.readline(), 120)
-        if line.strip() != b"READY":
-            raise RuntimeError("The assistant process did not start")
+        await asyncio.wait_for(wait_until_ready(child), 120)
         await run_user("localhost", port, ["Where are you running?", "Thanks!"])
     finally:
         child.terminate()
@@ -86,7 +94,9 @@ def main() -> None:
     parser.add_argument("--role", choices=["all", "assistant", "user"], default="all")
     parser.add_argument("--domain", default="localhost", help="XMPP domain (the host of the XMPP server)")
     parser.add_argument("--port", type=int, default=5222, help="client port of the XMPP server")
+    add_model_argument(parser)
     args = parser.parse_args()
+    use_model(args.model, announce=args.role != "assistant")
 
     if args.role == "assistant":
         spade.run(run_assistant(args.domain, args.port))

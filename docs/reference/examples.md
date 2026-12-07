@@ -6,13 +6,18 @@ Complete working examples for SPADE_LLM applications.
 
 The [examples](https://github.com/javipalanca/spade_llm/tree/main/examples) directory
 has a numbered series, one feature each. Every example starts its own XMPP server and
-uses a scripted LLM, so it runs with nothing else installed (the CI runs all of them):
+uses a scripted LLM, so it runs with nothing else installed (the CI runs all of them).
+With `--model` (any [LiteLLM model name](https://docs.litellm.ai/docs/providers)) the
+same example runs with a real LLM:
 
 ```bash
-python examples/01_hello.py
-# with a real LLM (any LiteLLM model name)
-SPADE_LLM_MODEL=openai/gpt-4o-mini OPENAI_API_KEY=sk-... python examples/02_tools.py
+python examples/02_tools.py                                              # scripted answers
+OPENAI_API_KEY=sk-... python examples/02_tools.py --model openai/gpt-4o-mini
+python examples/02_tools.py --model ollama/llama3.2
 ```
+
+Each example says which LLM it uses when it starts. `SPADE_LLM_MODEL=...` works as a
+default for `--model`.
 
 | Example | What it shows |
 |---|---|
