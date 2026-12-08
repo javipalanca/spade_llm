@@ -39,6 +39,7 @@ Each example says which LLM it uses when it starts. `SPADE_LLM_MODEL` and
 | `12_coordinator.py` | A `CoordinatorAgent` that splits a task between its subagents |
 | `13_handoff_swarm.py` | Handoffs and swarms: agents pass the conversation to each other |
 | `14_directory.py` | Agent cards in PubSub and discovery of agents |
+| `17_workflow.py` | A workflow: a loop of writing and review, parallel translations, a human approval and a restart |
 
 For example, `02_tools.py`:
 

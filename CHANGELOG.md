@@ -26,6 +26,8 @@
 - **Handoffs and swarms** (`HandoffTool`, `Handoff`): an agent transfers the conversation, with its history and a note, to another agent, which answers the user from then on. The first agent ends the conversation with the new state `handed_off` and forwards later messages; `ChatAgent` follows the handoff. Agents that can transfer to each other form a swarm.
 - **Directory of agents**: `LLMAgent(description=..., skills=..., directory=True)` publishes an `AgentCard` (description, skills, tools) in the PubSub service of the XMPP server and removes it when the agent stops. `find_agents(query, skill)`, `AgentDirectory`, and `discovery_tools()` (`find_agents` and `ask_agent` tools for the LLM). New dependency: `spade_pubsub>=0.4.0`.
 - Examples `11_agent_as_tool.py`, `12_coordinator.py`, `13_handoff_swarm.py` and `14_directory.py`, and the guide "Multi-Agent Patterns".
+- **Workflows** (`spade_llm.workflows`): fixed steps with a shared state. `FunctionStep` (Python functions), `AgentStep` (agents asked by XMPP, with prompt templates of the state and one thread per run and agent), `HumanStep` (questions and approvals that pause the run), `Sequential`, `Parallel`, `Loop` (`until`, `max_iterations`) and `Route`. The progress is saved after each step (in a `ConversationStore`), so `Workflow.resume()` goes on after a question, an error or a restart without repeating the steps done. `WorkflowAgent` serves a workflow as an agent: each message is a run, the output is the answer, its questions go by XMPP (answered from a `ChatAgent` or the human expert web interface), and the runs saved before a restart are resumed.
+- Example `17_workflow.py` and the guide "Workflows".
 
 ### Changed
 
