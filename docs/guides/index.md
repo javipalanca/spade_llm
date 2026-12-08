@@ -17,6 +17,7 @@ Comprehensive guides for SPADE_LLM features and concepts.
 - **[Coordinator Agent](coordinator-agent.md)** - An LLM that splits a task among its subagents
 - **[Conversations](conversations.md)** - Conversation lifecycle and management
 - **[MCP](mcp.md)** - Model context protocol integration
+- **[Protocols](protocols.md)** - SPADE agents as an MCP server, and the A2A bridge (Agent2Agent protocol)
 - **[Human-in-the-Loop](human-in-the-loop.md)** - Human experts, interrupts and tool approvals
 - **[Persistence](persistence.md)** - Conversations that survive restarts (SQLite, Redis)
 - **[Streaming](streaming.md)** - Answers shown while the LLM writes them
