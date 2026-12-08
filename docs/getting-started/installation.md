@@ -92,6 +92,18 @@ export OPENAI_API_KEY="your-api-key"
 # Models: text-embedding-3-small, text-embedding-3-large
 ```
 
+## A2A Bridge (Optional)
+
+To talk with agents of other frameworks through the Agent2Agent protocol (see the
+[Protocols guide](../guides/protocols.md)), install the `a2a` extra:
+
+```bash
+pip install "spade_llm[a2a]"
+
+# Or with uv
+uv add spade_llm --extra a2a
+```
+
 ## Development Install
 
 See the [Development Guide](../contributing/development.md) for instructions on setting up a development environment, running tests, and contributing code.

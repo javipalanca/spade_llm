@@ -54,6 +54,7 @@ keywords: SPADE-LLM, multi-agent systems, large language models, OpenAI, GPT, Ol
     "RAG System",
     "Structured Outputs",
     "Multi-Agent Patterns",
+    "A2A Protocol Bridge",
     "Deterministic Workflows"
   ]
 }
@@ -118,8 +119,8 @@ keywords: SPADE-LLM, multi-agent systems, large language models, OpenAI, GPT, Ol
 
   <div class="feature-card">
     <div class="feature-icon">🌐</div>
-    <h3>MCP<br>Integration</h3>
-    <p>Model Context Protocol server support for external tool integration and service connectivity.</p>
+    <h3>MCP and A2A</h3>
+    <p>MCP servers as tools of the agents, SPADE agents as an MCP server for Claude Desktop and IDEs, and a bridge with A2A agents of other frameworks.</p>
   </div>
 
   <div class="feature-card">

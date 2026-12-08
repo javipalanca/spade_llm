@@ -90,6 +90,14 @@ class ConversationManager:
             self.on_end(conversation_id, reason)
         logger.info(f"Conversation {conversation_id} ended: {reason}")
 
+    def reopen(self, conversation_id: str) -> None:
+        """A conversation that ended with an error or a timeout goes on (its count of interactions is kept)."""
+        conversation = self.states.get(conversation_id)
+        if conversation is None:
+            return
+        logger.info(f"Conversation {conversation_id} goes on after ending with: {conversation['state']}")
+        conversation["state"] = ConversationState.ACTIVE
+
     def reset(self, conversation_id: str) -> bool:
         """Start a known conversation again, so it can continue beyond its limits."""
         if conversation_id not in self.states:

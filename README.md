@@ -67,7 +67,8 @@
 - **Persistent Memory** - Agent-based memory, conversation threading, long-term state persistence across sessions
 - **Intelligent Message Routing** - Conditional routing based on LLM responses, dynamic agent selection
 - **Content Safety Guardrails** - Input/output filtering, keyword blocking, content moderation, safety controls
-- **MCP Integration** - Model Context Protocol server support for external tools and services
+- **MCP Integration** - Model Context Protocol server support for external tools and services, and SPADE agents served as an MCP server (`spade-llm mcp-serve`) for Claude Desktop, IDEs and other MCP clients
+- **A2A bridge** - SPADE agents served as A2A agents, and remote A2A agents (ADK, LangGraph, CrewAI...) used as tools or as one more agent in XMPP, with the official `a2a-sdk` (`spade_llm[a2a]`)
 - **Expert web interface** - Human experts answer the agents' questions from the browser
 <!-- --8<-- [start:setup_instructions] -->
 ## Installation instructions

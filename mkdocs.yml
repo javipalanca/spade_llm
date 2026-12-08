@@ -138,11 +138,13 @@ nav:
     - Guardrails: guides/guardrails.md
     - Routing: guides/routing.md
     - MCP: guides/mcp.md
+    - Protocols (MCP server, A2A): guides/protocols.md
   - API Reference:
     - reference/index.md
     - Agent: reference/api/agent.md
     - Behaviour: reference/api/behaviour.md
     - Multi-Agent: reference/api/multiagent.md
+    - Protocols: reference/api/protocols.md
     - Workflows: reference/api/workflows.md
     - Providers: reference/api/providers.md
     - Tools: reference/api/tools.md

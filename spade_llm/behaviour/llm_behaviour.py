@@ -424,6 +424,10 @@ class LLMBehaviour(CyclicBehaviour):
             await self._forward(msg, conversation_id, conversation)
             return False
 
+        # An error or a timeout does not end the conversation for good: the next message goes on with it
+        if conversation["state"] in (ConversationState.ERROR, ConversationState.TIMEOUT):
+            self.conversations.reopen(conversation_id)
+
         # A conversation waiting for the answer to an interrupt cannot continue yet
         if conversation["state"] == ConversationState.INTERRUPTED:
             pending = self.interrupts.of_conversation(conversation_id)
@@ -472,6 +476,7 @@ class LLMBehaviour(CyclicBehaviour):
             logger.error(
                 f"Hard timeout ({self.hard_timeout}s) reached for conversation {conversation_id}. Sending timeout reply."
             )
+            self._close_pending_tool_calls(conversation_id, "the request timed out")
             self.conversations.end(conversation_id, ConversationState.TIMEOUT)
             await self._reply(
                 msg,
@@ -482,9 +487,20 @@ class LLMBehaviour(CyclicBehaviour):
 
     async def _on_error(self, error: Exception, msg: Message, conversation_id: str) -> None:
         logger.exception("Error processing message of conversation %s: %s", conversation_id, error)
+        self._close_pending_tool_calls(conversation_id, f"error ({type(error).__name__})")
         self.conversations.end(conversation_id, ConversationState.ERROR)
         # Send an error message without internal details (they are in the log)
         await self._reply(msg, f"Error processing your message ({type(error).__name__}). Please try again later.")
+
+    def _close_pending_tool_calls(self, conversation_id: str, reason: str) -> None:
+        """
+        Give a result to the tool calls left without one by an error or a timeout,
+        so the history is valid for the LLM when the conversation goes on.
+        """
+        for call in self.tool_runner.pending_calls(conversation_id):
+            self.context.add_tool_result(
+                call["name"], f"The tool call did not finish: {reason}.", call["id"], conversation_id
+            )
 
     def _callback_context(self, conversation_id: str, msg: Optional[Message]) -> CallbackContext:
         """The context given to hooks while a message of a conversation is processed."""

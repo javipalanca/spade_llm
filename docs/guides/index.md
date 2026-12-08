@@ -18,6 +18,7 @@ Comprehensive guides for SPADE_LLM features and concepts.
 - **[Workflows](workflows.md)** - Fixed steps (sequential, parallel, loops, routes) with a shared state, checkpoints and human approvals
 - **[Conversations](conversations.md)** - Conversation lifecycle and management
 - **[MCP](mcp.md)** - Model context protocol integration
+- **[Protocols](protocols.md)** - SPADE agents as an MCP server, and the A2A bridge (Agent2Agent protocol)
 - **[Human-in-the-Loop](human-in-the-loop.md)** - Human experts, interrupts and tool approvals
 - **[Persistence](persistence.md)** - Conversations that survive restarts (SQLite, Redis)
 - **[Streaming](streaming.md)** - Answers shown while the LLM writes them
