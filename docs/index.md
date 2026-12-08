@@ -53,7 +53,9 @@ keywords: SPADE-LLM, multi-agent systems, large language models, OpenAI, GPT, Ol
     "Human-in-the-Loop",
     "RAG System",
     "Structured Outputs",
-    "Multi-Agent Patterns"
+    "Multi-Agent Patterns",
+    "A2A Protocol Bridge",
+    "Deterministic Workflows"
   ]
 }
 </script>
@@ -117,14 +119,20 @@ keywords: SPADE-LLM, multi-agent systems, large language models, OpenAI, GPT, Ol
 
   <div class="feature-card">
     <div class="feature-icon">🌐</div>
-    <h3>MCP<br>Integration</h3>
-    <p>Model Context Protocol server support for external tool integration and service connectivity.</p>
+    <h3>MCP and A2A</h3>
+    <p>MCP servers as tools of the agents, SPADE agents as an MCP server for Claude Desktop and IDEs, and a bridge with A2A agents of other frameworks.</p>
   </div>
 
   <div class="feature-card">
     <div class="feature-icon">🧩</div>
     <h3>Multi-Agent Patterns</h3>
     <p>Agents as tools, coordinators that split tasks among subagents, handoffs and swarms, and agent discovery through XMPP PubSub.</p>
+  </div>
+
+  <div class="feature-card">
+    <div class="feature-icon">🔀</div>
+    <h3>Workflows</h3>
+    <p>Fixed steps with a shared state: sequential, parallel, loops and routes of agents, functions and human approvals, saved after each step and resumed after a restart.</p>
   </div>
 
   <div class="feature-card">
@@ -239,6 +247,6 @@ if __name__ == "__main__":
 ## Examples
 
 The [examples directory](https://github.com/javipalanca/spade_llm/tree/main/examples) has a
-[step-by-step series](reference/examples.md) (`01_hello.py` ... `14_directory.py`) that runs
+[step-by-step series](reference/examples.md) (`01_hello.py` ... `17_workflow.py`) that runs
 without an LLM or an XMPP server, and bigger showcases with real LLMs and services.
 

@@ -213,3 +213,160 @@ def test_multi_agent_patterns(tmp_path):
         "billing knows: hello | I want a refund | thanks",
     ]
     assert result["target"] == "billing@localhost"
+
+
+def test_workflow_agent(tmp_path):
+    result = run_program(
+        tmp_path,
+        f"""
+        import json
+        from spade_llm import (
+            AgentStep, ChatAgent, HumanStep, LLMAgent, Loop, Route, ScriptedProvider, Sequential, Workflow,
+            WorkflowAgent,
+        )
+        from spade_llm.persistence import SQLiteConversationStore
+
+        def write(messages, tools):
+            asked = [m["content"] for m in messages if m["role"] == "user"]
+            return f"draft {{len(asked)}} of {{asked[0]}}"
+
+        def review(messages, tools):
+            text = messages[-1]["content"]
+            return "APPROVED" if "draft 2" in text else "needs work"
+
+        def build(store):
+            return Workflow(
+                AgentStep("researcher@localhost", name="notes"),
+                Loop(
+                    Sequential(
+                        AgentStep("writer@localhost", prompt="Write with {{notes}}. Review: {{output}}", name="draft"),
+                        AgentStep("critic@localhost", prompt="Review: {{draft}}", name="review"),
+                    ),
+                    until=lambda ctx: "APPROVED" in ctx.state["review"],
+                    max_iterations=3,
+                ),
+                HumanStep("Publish {{draft}}?", kind="approval", name="approved"),
+                Route(lambda ctx: ctx.state["approved"], {{True: lambda ctx: "PUBLISHED " + ctx.state["draft"], False: lambda: "DISCARDED"}}),
+                name="blog",
+                store=store,
+            )
+
+        async def main():
+            store = SQLiteConversationStore(r"{tmp_path / "workflows.db"}")
+            agents = [
+                LLMAgent("researcher@localhost", "pwd", port=CLIENT_PORT, provider=ScriptedProvider([], default=lambda m, t: "notes on " + m[-1]["content"])),
+                LLMAgent("writer@localhost", "pwd", port=CLIENT_PORT, provider=ScriptedProvider([], default=write)),
+                LLMAgent("critic@localhost", "pwd", port=CLIENT_PORT, provider=ScriptedProvider([], default=review)),
+            ]
+            flow = WorkflowAgent("blog@localhost", "pwd", build(store), port=CLIENT_PORT)
+            for agent in agents + [flow]:
+                await agent.start(timeout=60)
+            user = ChatAgent("user@localhost", "pwd", target_agent_jid="blog@localhost", port=CLIENT_PORT, display_callback=lambda *a: None)
+            await user.start(timeout=60)
+
+            question = await user.ask("agents", timeout=60)
+            answer = await user.ask("yes", timeout=60)
+
+            # A restart while the run waits for the approval
+            user.new_conversation()
+            second_question = await user.ask("xmpp", timeout=60)
+            await flow.stop()
+            flow = WorkflowAgent("blog@localhost", "pwd", build(store), port=CLIENT_PORT)
+            await flow.start(timeout=60)
+            after_restart = await user.ask("no", timeout=60)
+
+            runs = await flow.workflow.list_runs()
+            print("RESULT " + json.dumps({{
+                "question": question,
+                "answer": answer,
+                "second_question": second_question,
+                "after_restart": after_restart,
+                "statuses": sorted(run["status"] for run in runs),
+                "iterations": sorted(run["state"]["loop_iterations"] for run in runs),
+            }}))
+            for agent in [user, flow] + agents:
+                await agent.stop()
+            await store.close()
+        """,
+    )
+
+    assert "Publish draft 2 of Write with notes on agents." in result["question"]
+    assert result["answer"].startswith("PUBLISHED draft 2 of Write with notes on agents.")
+    assert "Publish draft 2 of Write with notes on xmpp." in result["second_question"]
+    assert result["after_restart"] == "DISCARDED"
+    assert result["statuses"] == ["completed", "completed"]
+    assert result["iterations"] == [2, 2]
+
+
+def test_protocols_mcp_and_a2a(tmp_path):
+    pytest.importorskip("a2a")
+    result = run_program(
+        tmp_path,
+        """
+        import json
+        import socket
+        from spade_llm import LLMAgent, ScriptedProvider, tool_call
+        from spade_llm.protocols import GatewayAgent, create_mcp_server
+        from spade_llm.protocols.a2a import A2AAgentTool, A2AProxyAgent, A2AServer, RemoteA2AAgent
+
+        def free_port():
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                return s.getsockname()[1]
+
+        def remember(messages, tools):
+            return "knows: " + " | ".join(m["content"] for m in messages if m["role"] == "user")
+
+        def text(result):
+            if isinstance(result, tuple):
+                result = result[0]
+            return "".join(block.text for block in getattr(result, "content", result))
+
+        async def main():
+            memory = LLMAgent(
+                "memory@localhost", "pwd", port=CLIENT_PORT, provider=ScriptedProvider([], default=remember),
+                description="Remembers what it is told", skills=["memory"], directory=True,
+            )
+            gateway = GatewayAgent("gateway@localhost", "pwd", port=CLIENT_PORT, timeout=60)
+            await memory.start(timeout=60)
+            await gateway.start(timeout=60)
+
+            mcp = create_mcp_server(gateway, ["memory@localhost"], directory=True)
+            server = A2AServer(gateway, "memory@localhost", port=free_port())
+            await server.start()
+            remote = RemoteA2AAgent(server.url)
+            tool = await A2AAgentTool.from_url(server.url)
+            proxy = A2AProxyAgent("proxy@localhost", "pwd", url=server.url, port=CLIENT_PORT, directory=True)
+            asker = LLMAgent(
+                "asker@localhost", "pwd", port=CLIENT_PORT, tools=[tool],
+                provider=ScriptedProvider([tool_call(tool.name, message="via tool"), lambda m, t: m[-1]["content"]]),
+            )
+            await proxy.start(timeout=60)
+            await asker.start(timeout=60)
+
+            result = {
+                "mcp": [
+                    text(await mcp.call_tool("ask_memory", {"message": "a", "conversation_id": "c1"})),
+                    text(await mcp.call_tool("ask_memory", {"message": "b", "conversation_id": "c1"})),
+                ],
+                "find": text(await mcp.call_tool("find_agents", {"skill": "memory"})),
+                "card": (await remote.get_card()).description,
+                "a2a": [await remote.send("x", "k"), await remote.send("y", "k")],
+                "tool": [tool.name, await gateway.ask("asker@localhost", "go")],
+                "proxy": [await gateway.ask("proxy@localhost", "p1", "t"), await gateway.ask("proxy@localhost", "p2", "t")],
+                "proxy_card": (await gateway.get_card("proxy@localhost")).metadata,
+            }
+            print("RESULT " + json.dumps(result))
+            await server.stop()
+            for agent in (asker, proxy, gateway, memory):
+                await agent.stop()
+        """,
+    )
+
+    assert result["mcp"] == ["knows: a", "knows: a | b"]
+    assert result["find"] == "memory@localhost (memory) - Remembers what it is told - skills: memory"
+    assert result["card"] == "Remembers what it is told"
+    assert result["a2a"] == ["knows: x", "knows: x | y"]
+    assert result["tool"] == ["ask_memory", "knows: via tool"]
+    assert result["proxy"] == ["knows: p1", "knows: p1 | p2"]
+    assert list(result["proxy_card"]) == ["a2a_url"]

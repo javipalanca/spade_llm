@@ -54,6 +54,7 @@
 - **Multi-LLM Provider Support** - Integrate OpenAI models, Ollama local models, LM Studio and more via LiteLLM
 - **RAG System** - Retrieval-Augmented Generation with document loading, text splitting, and vector store retrieval (ChromaDB)
 - **Structured Outputs** - Type-safe LLM responses using Pydantic models; define the schema, get back structured data
+- **Workflows** - Fixed steps with a shared state (`Sequential`, `Parallel`, `Loop`, `Route`) of agents, Python functions and human approvals, saved after each step and resumed after a restart; a `WorkflowAgent` serves them as one more agent
 - **Multi-agent patterns** - Agents as tools of an LLM, coordinators that split a task among subagents, handoffs and swarms, and a directory of agent cards in XMPP PubSub to discover agents at run time
 - **Tools from Python functions** - `@tool` builds the schema from type hints and docstrings and validates the arguments; parallel and async execution, LangChain tools, MCP
 - **Hooks** - Callbacks before and after each message, LLM call and tool call: logging, caching, policies, budgets
@@ -66,7 +67,8 @@
 - **Persistent Memory** - Agent-based memory, conversation threading, long-term state persistence across sessions
 - **Intelligent Message Routing** - Conditional routing based on LLM responses, dynamic agent selection
 - **Content Safety Guardrails** - Input/output filtering, keyword blocking, content moderation, safety controls
-- **MCP Integration** - Model Context Protocol server support for external tools and services
+- **MCP Integration** - Model Context Protocol server support for external tools and services, and SPADE agents served as an MCP server (`spade-llm mcp-serve`) for Claude Desktop, IDEs and other MCP clients
+- **A2A bridge** - SPADE agents served as A2A agents, and remote A2A agents (ADK, LangGraph, CrewAI...) used as tools or as one more agent in XMPP, with the official `a2a-sdk` (`spade_llm[a2a]`)
 - **Expert web interface** - Human experts answer the agents' questions from the browser
 <!-- --8<-- [start:setup_instructions] -->
 ## Installation instructions

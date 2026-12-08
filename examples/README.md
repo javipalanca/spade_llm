@@ -47,6 +47,9 @@ differ from the scripted ones (and from one run to the next).
 | [12_coordinator.py](12_coordinator.py) | A `CoordinatorAgent` that splits a task between a researcher and a writer |
 | [13_handoff_swarm.py](13_handoff_swarm.py) | Handoffs (`HandoffTool`): agents pass the conversation to each other, and the user follows it |
 | [14_directory.py](14_directory.py) | Agent cards in PubSub (`directory=True`), `find_agents()` and the discovery tools |
+| [15_mcp_server.py](15_mcp_server.py) | SPADE agents as an MCP server through a gateway (`spade-llm mcp-serve`), used by an MCP client |
+| [16_a2a.py](16_a2a.py) | The A2A bridge (`spade_llm[a2a]`): `A2AServer`, an A2A client, `A2AAgentTool` and `A2AProxyAgent` |
+| [17_workflow.py](17_workflow.py) | A `WorkflowAgent`: `Sequential`, `Loop`, `Parallel`, `HumanStep` and `Route`, saved in SQLite and resumed after a restart |
 
 The examples need the ports 5222 and 5269 free: stop `spade run` (or any other
 XMPP server) before running them.
