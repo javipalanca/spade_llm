@@ -86,6 +86,7 @@
 - `LLMAgent.add_input_guardrail()`/`add_output_guardrail()` added the guardrail twice when the agent was created with guardrails. The settings of `LLMAgent` (`reply_to`, `soft_timeout`, `output_schema`, guardrails...) are now kept only by its behaviour, so changing them on the agent takes effect.
 - `agent_base_memory=(True, ":memory:")` (and `AgentBaseMemory(memory_path=":memory:")`) created a directory called `:memory:` with a database on disk; it now keeps the database in RAM. `SQLiteMemoryBackend(":memory:")` lost the data in `get_recent_memories()`, `delete_memory()`, `get_memory_stats()` and when updating the access of a memory (they opened a new, empty database).
 - The `SPADE_LLM_MEMORY_PATH` environment variable is now used as the default directory of both memories (it was documented but ignored).
+- With an OpenAI-compatible server whose model names have no provider prefix (a LiteLLM proxy, vLLM...), LiteLLM printed a "Provider List" banner on every call while computing the cost. The cost is now computed with the provider of the configured model; unknown models report no cost, silently.
 
 ## [0.3.0] - 2026-03-31
 
