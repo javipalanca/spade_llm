@@ -23,6 +23,7 @@ class ConversationState:
     TIMEOUT = "timeout"
     MAX_INTERACTIONS_REACHED = "max_interactions_reached"
     INTERRUPTED = "interrupted"
+    HANDED_OFF = "handed_off"
 
 
 def new_conversation_record(interaction_count: int = 0) -> Dict[str, Any]:

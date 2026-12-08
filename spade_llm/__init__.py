@@ -19,6 +19,7 @@ from .guardrails import (
 from .hooks import AgentHooks, CallbackContext, ModelRequest
 from .interrupts import Interrupt
 from .memory import AgentInteractionMemory, AgentMemoryTool
+from .multiagent import AgentCard, AgentDirectory, AgentTool, Handoff, HandoffTool, discovery_tools
 from .persistence import (
     ConversationStore,
     InMemoryConversationStore,
@@ -51,6 +52,13 @@ __all__ = [
     "LLMAgent",
     "ChatAgent",
     "CoordinatorAgent",
+    # Multi-agent
+    "AgentTool",
+    "Handoff",
+    "HandoffTool",
+    "AgentCard",
+    "AgentDirectory",
+    "discovery_tools",
     "LLMProvider",
     "ScriptedProvider",
     "tool_call",

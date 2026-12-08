@@ -13,7 +13,8 @@ Comprehensive guides for SPADE_LLM features and concepts.
 - **[Context Management](context-management.md)** - Advanced context control and message management
 - **[Memory System](memory.md)** - Dual memory architecture for agent learning and conversation continuity
 - **[Memory Architecture](memory-architecture.md)** - Detailed memory system architecture and diagrams
-- **[Coordinator Agent](coordinator-agent.md)** - Organizational orchestration with shared context and routing
+- **[Multi-Agent Patterns](multi-agent.md)** - Agents as tools, handoffs and swarms, and the directory of agents
+- **[Coordinator Agent](coordinator-agent.md)** - An LLM that splits a task among its subagents
 - **[Conversations](conversations.md)** - Conversation lifecycle and management
 - **[MCP](mcp.md)** - Model context protocol integration
 - **[Human-in-the-Loop](human-in-the-loop.md)** - Human experts, interrupts and tool approvals

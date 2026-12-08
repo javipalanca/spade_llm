@@ -212,10 +212,11 @@ def on_conversation_end(conversation_id: str, reason: str):
     """Called when conversation terminates."""
     print(f"Conversation {conversation_id} ended: {reason}")
 
-    # Possible reasons:
+    # Possible reasons (ConversationState):
+    # - "completed": a termination marker was found
     # - "max_interactions_reached"
-    # - "termination_marker_found"
-    # - "manual_termination"
+    # - "error", "timeout"
+    # - "handed_off": transferred to another agent (see the Multi-agent guide)
 
     # Custom cleanup logic
     save_conversation_log(conversation_id)

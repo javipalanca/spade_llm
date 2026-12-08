@@ -126,6 +126,7 @@ nav:
     - Context Management: guides/context-management.md
     - Memory System: guides/memory.md
     - Memory Architecture: guides/memory-architecture.md
+    - Multi-Agent Patterns: guides/multi-agent.md
     - Coordinator Agent: guides/coordinator-agent.md
     - Conversations: guides/conversations.md
     - Human-in-the-Loop: guides/human-in-the-loop.md
@@ -140,6 +141,7 @@ nav:
     - reference/index.md
     - Agent: reference/api/agent.md
     - Behaviour: reference/api/behaviour.md
+    - Multi-Agent: reference/api/multiagent.md
     - Providers: reference/api/providers.md
     - Tools: reference/api/tools.md
     - Hooks: reference/api/hooks.md

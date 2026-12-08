@@ -38,6 +38,8 @@ classifiers = [
 ]
 dependencies = [
     "spade>=4.2.0",
+    # The directory of agents (agent cards in PubSub)
+    "spade_pubsub>=0.4.0",
     # >=1.81: Gemini thought signatures. 1.82.7/1.82.8: compromised releases (March 2026).
     "litellm>=1.81.0,!=1.82.7,!=1.82.8",
     # 1.x and 2.x are supported; older 1.x releases do not import with current pydantic
