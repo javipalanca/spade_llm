@@ -51,5 +51,18 @@ XMPP server) before running them.
 
 [`showcases/`](showcases/) has bigger applications that use real LLMs and
 services (OpenAI, Ollama, MCP servers, ChromaDB, LangChain, GitHub...): multi-agent
-trip planning, a coordinator of agents, RAG, MCP tools, guardrails... Each file
-explains what it needs. They expect an XMPP server running (`spade run`).
+trip planning, a coordinator of agents, RAG, MCP tools, guardrails... They take the
+same options as the examples (`--model`, `--base-url`) and also start their own
+XMPP server, but they need a real LLM. `run.py` lists them and launches one:
+
+```bash
+python examples/showcases/run.py                     # list them and choose one
+python examples/showcases/run.py guardrails --model openai/gpt-4o-mini
+python examples/showcases/run.py 3 --model ollama/llama3.2 --base-url http://localhost:11434
+```
+
+The list says what else each one needs (extras such as `spade_llm[chroma]`, uv,
+Node.js...), and `--help` gives its options. The RAG showcases also take
+`--embedding-model`. A `.env` file (see [`.env.example`](../.env.example)) can hold
+the API keys and the defaults `SPADE_LLM_MODEL`, `SPADE_LLM_BASE_URL` and
+`SPADE_LLM_EMBEDDING_MODEL`.

@@ -2,11 +2,11 @@
 Simple Coordinator Example
 
 Minimal test of CoordinatorAgent: Calculator -> Reporter -> Saver.
+The report is saved in coordinator_report.txt, next to this file.
 
-Setup:
-  1. cp .env.example .env  (fill in LLM_MODEL)
-  2. spade run             (in a separate terminal)
-  3. python examples/showcases/simple_coordinator.py
+Run it::
+
+    python examples/showcases/simple_coordinator.py --model openai/gpt-4o-mini
 """
 
 import asyncio
@@ -14,12 +14,11 @@ import logging
 import os
 
 import spade
+from showcase_utils import make_provider, parse_args
 
 from spade_llm.agent import ChatAgent, LLMAgent
 from spade_llm.agent.coordinator_agent import CoordinatorAgent
-from spade_llm.providers import LLMProvider
 from spade_llm.tools import LLMTool
-from spade_llm.utils import load_env_vars
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logging.getLogger("spade_llm").setLevel(logging.INFO)
@@ -94,22 +93,15 @@ def _create_save_report_tool(file_path: str) -> LLMTool:
     )
 
 
-async def main():
+async def main(args):
     print("=== Simple Coordinator Example ===\n")
 
-    load_env_vars()
-    xmpp_server = os.environ.get("XMPP_SERVER", "localhost")
-
-    model = os.environ.get("LLM_MODEL")
-    if not model:
-        raise SystemExit("LLM_MODEL is not set — copy .env.example to .env and configure it.")
+    xmpp_server = "localhost"
 
     if os.path.exists(REPORT_SAVE_PATH):
         os.remove(REPORT_SAVE_PATH)
 
-    provider = LLMProvider(
-        model=model,
-    )
+    provider = make_provider(args)
 
     calculator = LLMAgent(
         jid=f"calculator@{xmpp_server}",
@@ -219,4 +211,4 @@ When everything is complete, end your response with <TASK_COMPLETE>
 
 
 if __name__ == "__main__":
-    spade.run(main())
+    spade.run(main(parse_args()), embedded_xmpp_server=True)

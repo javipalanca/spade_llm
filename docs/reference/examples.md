@@ -45,7 +45,15 @@ For example, `02_tools.py`:
 ## Showcases
 
 [`examples/showcases/`](https://github.com/javipalanca/spade_llm/tree/main/examples/showcases)
-has bigger applications with real LLMs and services (they expect `spade run` in another terminal):
+has bigger applications with real LLMs and services. They take the same options as the
+examples (`--model`, `--base-url`; the RAG ones also `--embedding-model`) and start their
+own XMPP server. `run.py` lists them, with what else each one needs, and launches one:
+
+```bash
+python examples/showcases/run.py                     # list them and choose one
+python examples/showcases/run.py guardrails --model openai/gpt-4o-mini
+python examples/showcases/run.py 3 --model ollama/llama3.2 --base-url http://localhost:11434
+```
 
 **Tool Examples**:
 - `ollama_with_tools.py` - Local models with tools

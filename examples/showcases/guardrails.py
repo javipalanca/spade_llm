@@ -6,22 +6,20 @@ Demonstrates input and output guardrails with two LLM agents.
 Input guardrails:  keyword filter, profanity filter
 Output guardrails: LLM-based safety validator
 
-Setup:
-  1. cp .env.example .env  (fill in LLM_MODEL)
-  2. spade run  (in a separate terminal)
-  3. python examples/showcases/guardrails.py
+Run it::
+
+    python examples/showcases/guardrails.py --model openai/gpt-4o-mini
 """
 
 import logging
-import os
 from typing import List
 
 import spade
+from showcase_utils import make_provider, parse_args
 
 from spade_llm.agent import ChatAgent, LLMAgent
 from spade_llm.guardrails import GuardrailAction, InputGuardrail, KeywordGuardrail, LLMGuardrail, OutputGuardrail
 from spade_llm.providers import LLMProvider
-from spade_llm.utils import load_env_vars
 
 logging.basicConfig(level=logging.INFO)
 
@@ -78,31 +76,17 @@ def on_guardrail_trigger(result):
         print(f"[GUARDRAIL WARNING] {result.reason}")
 
 
-async def main():
-    load_env_vars()
-    model = os.environ.get("LLM_MODEL")
-    if not model:
-        raise SystemExit("LLM_MODEL is not set — copy .env.example to .env and configure it.")
+async def main(args):
     print("=== Guardrails Example ===")
 
-    xmpp_server = os.environ.get("XMPP_SERVER", "localhost")
-
-    main_provider = LLMProvider(
-        model=model,
-        temperature=0.7,
-        timeout=120.0,
-    )
-    safety_provider = LLMProvider(
-        model=model,
-        temperature=0.3,
-        timeout=60.0,
-    )
+    main_provider = make_provider(args, temperature=0.7, timeout=120.0)
+    safety_provider = make_provider(args, temperature=0.3, timeout=60.0)
 
     input_guardrails = create_input_guardrails()
     output_guardrails = create_output_guardrails(safety_provider)
 
     llm_agent = LLMAgent(
-        jid=f"llm_guardian@{xmpp_server}",
+        jid="llm_guardian@localhost",
         password="llm_pass",
         provider=main_provider,
         system_prompt="You are a helpful AI assistant. Be concise and informative.",
@@ -111,20 +95,20 @@ async def main():
         on_guardrail_trigger=on_guardrail_trigger,
     )
     await llm_agent.start()
-    print(f"LLM agent started: llm_guardian@{xmpp_server}")
+    print("LLM agent started: llm_guardian@localhost")
 
     def display_response(message: str, sender: str):
         print(f"\nAssistant: {message}")
 
     chat = ChatAgent(
-        jid=f"user@{xmpp_server}",
+        jid="user@localhost",
         password="user_pass",
-        target_agent_jid=f"llm_guardian@{xmpp_server}",
+        target_agent_jid="llm_guardian@localhost",
         display_callback=display_response,
         verbose=False,
     )
     await chat.start()
-    print(f"Chat agent started: user@{xmpp_server}")
+    print("Chat agent started: user@localhost")
 
     print("\nGuardrails active:")
     print("  Input:  keyword filter, profanity filter")
@@ -139,4 +123,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    spade.run(main())
+    spade.run(main(parse_args()), embedded_xmpp_server=True)

@@ -3,19 +3,15 @@ Spanish to English Translator
 
 An LLM agent that translates Spanish text to English. Terminates on non-Spanish input.
 
-Setup:
-  1. cp .env.example .env  (fill in LLM_MODEL)
-  2. spade run
-  3. python examples/showcases/spanish_to_english_translator.py
+Run it::
+
+    python examples/showcases/spanish_to_english_translator.py --model ollama/llama3.2 --base-url http://localhost:11434
 """
 
-import os
-
 import spade
+from showcase_utils import make_provider, parse_args
 
 from spade_llm.agent import ChatAgent, LLMAgent
-from spade_llm.providers import LLMProvider
-from spade_llm.utils import load_env_vars
 
 TRANSLATOR_PROMPT = """
 You are a Spanish-to-English translator. Translate Spanish text to English.
@@ -27,21 +23,12 @@ Rules:
 """
 
 
-async def main():
-    load_env_vars()
-    model = os.environ.get("LLM_MODEL")
-    if not model:
-        raise SystemExit("LLM_MODEL is not set — copy .env.example to .env and configure it.")
-    xmpp_server = os.environ.get("XMPP_SERVER", "localhost")
-
-    translator_jid = f"translator@{xmpp_server}"
+async def main(args):
+    translator_jid = "translator@localhost"
     translator = LLMAgent(
         jid=translator_jid,
         password="translator_pass",
-        provider=LLMProvider(
-            model=model,
-            temperature=0.3,
-        ),
+        provider=make_provider(args, temperature=0.3),
         system_prompt=TRANSLATOR_PROMPT,
         termination_markers=["[DONE]"],
     )
@@ -49,7 +36,7 @@ async def main():
     await translator.start()
     print(f"Translator started: {translator_jid}")
 
-    human_jid = f"human@{xmpp_server}"
+    human_jid = "human@localhost"
     shutdown = False
 
     def check_response(message: str, sender: str):
@@ -77,4 +64,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    spade.run(main())
+    spade.run(main(parse_args()), embedded_xmpp_server=True)

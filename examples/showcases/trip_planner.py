@@ -4,16 +4,14 @@ Valencia Trip Planner - Multi-Agent Workflow Example
 Multi-agent workflow for comprehensive Valencia trip planning:
 Airbnb Search → Route Planning → Plan Creation → Price Review → Final Plan
 
-PREREQUISITES:
-1. Start SPADE built-in server in another terminal:
-   spade run
+Needs uv (https://docs.astral.sh/uv/) and Node.js (npx).
 
-   (Advanced server configuration available but not needed)
+Run it::
 
-2. Install dependencies:
-   pip install spade_llm
+    python examples/showcases/trip_planner.py --model openai/gpt-4o-mini
 
-This example uses SPADE's default built-in server (localhost:5222) - no account registration needed!
+The Valencia Smart City MCP server runs from GitHub (with uv). Give --mcp-path
+(or VALENCIA_MCP_PATH) to use a local clone instead.
 
 Uses:
 - Airbnb MCP for accommodation search
@@ -27,12 +25,11 @@ import os
 from datetime import datetime
 
 import spade
+from showcase_utils import make_provider, parse_args
 
 from spade_llm.agent import ChatAgent, LLMAgent
 from spade_llm.mcp import StdioServerConfig
-from spade_llm.providers import LLMProvider
 from spade_llm.routing import RoutingResponse
-from spade_llm.utils import load_env_vars
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -66,14 +63,18 @@ def price_routing_function(msg, response, context):
         return RoutingResponse(recipients=f"routeplanner@{domain}")
 
 
-async def main():
+def add_options(parser):
+    parser.add_argument(
+        "--mcp-path",
+        default=os.environ.get("VALENCIA_MCP_PATH"),
+        help="local clone of valencia_smart_city_mcp.py (default: VALENCIA_MCP_PATH, or run it from GitHub)",
+    )
+
+
+async def main(args):
     print("=== Valencia Trip Planner ===")
 
-    load_env_vars()
-    model = os.environ.get("LLM_MODEL")
-    if not model:
-        raise SystemExit("LLM_MODEL is not set — copy .env.example to .env and configure it.")
-    XMPP_SERVER = os.environ.get("XMPP_SERVER", "localhost")
+    XMPP_SERVER = "localhost"
 
     agents_config = {
         "airbnb": (f"airbnb@{XMPP_SERVER}", "Airbnb Search Agent"),
@@ -85,13 +86,10 @@ async def main():
     passwords = {role: f"{role}_pass" for role in agents_config}
 
     # Create LLM provider
-    provider = LLMProvider(
-        model=model,
-        temperature=0.7,
-    )
+    provider = make_provider(args, temperature=0.7)
 
     # MCP Server configurations
-    local_mcp_path = os.environ.get("VALENCIA_MCP_PATH")
+    local_mcp_path = args.mcp_path
     if local_mcp_path:
         valencia_mcp = StdioServerConfig(
             name="ValenciaSmart",
@@ -468,4 +466,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    spade.run(main())
+    spade.run(main(parse_args(add_options)), embedded_xmpp_server=True)
