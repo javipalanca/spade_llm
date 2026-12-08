@@ -2,9 +2,65 @@
 
 Complete working examples for SPADE_LLM applications.
 
-## Repository Examples
+## Learn step by step
 
-The [examples](https://github.com/javipalanca/spade_llm/tree/main/examples) directory contains complete working examples:
+The [examples](https://github.com/javipalanca/spade_llm/tree/main/examples) directory
+has a numbered series, one feature each. Every example starts its own XMPP server and
+uses a scripted LLM, so it runs with nothing else installed (the CI runs all of them).
+With `--model` (any [LiteLLM model name](https://docs.litellm.ai/docs/providers)) the
+same example runs with a real LLM:
+
+```bash
+python examples/02_tools.py                                              # scripted answers
+OPENAI_API_KEY=sk-... python examples/02_tools.py --model openai/gpt-4o-mini
+python examples/02_tools.py --model ollama/llama3.2
+```
+
+`--base-url` is the URL of the API when it is not the default one of the provider,
+e.g. `--model ollama/llama3.2 --base-url http://gpu-server:11434` or an OpenAI-compatible
+server with `--model openai/my-model --base-url http://localhost:8000/v1`.
+
+Each example says which LLM it uses when it starts. `SPADE_LLM_MODEL` and
+`SPADE_LLM_BASE_URL` work as defaults for `--model` and `--base-url`.
+
+| Example | What it shows |
+|---|---|
+| `01_hello.py` | An `LLMAgent` and a `ChatAgent`; a session is one conversation, with memory |
+| `02_tools.py` | `@tool`: schemas from type hints and docstrings, validated arguments |
+| `03_structured_output.py` | Answers that follow a Pydantic model |
+| `04_persistence.py` | Conversations saved in SQLite that survive a restart |
+| `05_hooks_and_guardrails.py` | Hooks (audit, cache, policy) and input guardrails |
+| `06_human_in_the_loop.py` | Tools that ask a person or need approval |
+| `07_streaming.py` | The answer is shown while the LLM writes it |
+| `08_multi_agent.py` | A pipeline of LLM agents with `reply_to` |
+| `09_observability.py` | Tokens, cost and one OpenTelemetry trace across agents |
+| `10_distributed.py` | Agents in different processes or machines |
+| `11_agent_as_tool.py` | Agents as tools of an LLM (`AgentTool`), asked at the same time |
+| `12_coordinator.py` | A `CoordinatorAgent` that splits a task between its subagents |
+| `13_handoff_swarm.py` | Handoffs and swarms: agents pass the conversation to each other |
+| `14_directory.py` | Agent cards in PubSub and discovery of agents |
+| `15_mcp_server.py` | SPADE agents as an MCP server (`spade-llm mcp-serve`) for Claude Desktop, IDEs and other MCP clients |
+| `16_a2a.py` | The A2A bridge: an agent served with A2A, remote A2A agents as tools and as proxies |
+| `17_workflow.py` | A workflow: a loop of writing and review, parallel translations, a human approval and a restart |
+
+For example, `02_tools.py`:
+
+```python
+--8<-- "examples/02_tools.py"
+```
+
+## Showcases
+
+[`examples/showcases/`](https://github.com/javipalanca/spade_llm/tree/main/examples/showcases)
+has bigger applications with real LLMs and services. They take the same options as the
+examples (`--model`, `--base-url`; the RAG ones also `--embedding-model`) and start their
+own XMPP server. `run.py` lists them, with what else each one needs, and launches one:
+
+```bash
+python examples/showcases/run.py                     # list them and choose one
+python examples/showcases/run.py guardrails --model openai/gpt-4o-mini
+python examples/showcases/run.py 3 --model ollama/llama3.2 --base-url http://localhost:11434
+```
 
 **Tool Examples**:
 - `ollama_with_tools.py` - Local models with tools
@@ -560,7 +616,7 @@ if __name__ == "__main__":
 
 ### RAG vs No RAG Comparison
 
-See `examples/rag_vs_no_rag.py` for a complete comparison demonstrating:
+See `examples/showcases/rag_vs_no_rag.py` for a complete comparison demonstrating:
 
 - Loading classic literature from Project Gutenberg
 - Indexing documents with ChromaDB

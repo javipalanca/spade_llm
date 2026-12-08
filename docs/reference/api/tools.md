@@ -1,6 +1,19 @@
 # Tools API
 
-API reference for the SPADE_LLM tools system.
+API reference for the SPADE_LLM tools system. See the [Tools guide](../../guides/tools-system.md).
+
+## @tool
+
+::: spade_llm.tools.function_tool.tool
+
+::: spade_llm.tools.function_tool.FunctionTool
+    options:
+      members:
+        - validate_arguments
+        - execute
+        - needs_approval
+
+::: spade_llm.tools.function_tool.ToolContext
 
 ## LLMTool
 
@@ -13,7 +26,8 @@ LLMTool(
     name: str,
     description: str,
     parameters: Dict[str, Any],
-    func: Callable[..., Any]
+    func: Callable[..., Any],
+    strict: bool = False
 )
 ```
 
@@ -23,6 +37,7 @@ LLMTool(
 - `description` - Tool description for LLM understanding
 - `parameters` - JSON Schema parameter definition
 - `func` - Python function to execute
+- `strict` - Ask the provider for strict argument validation (OpenAI `strict`)
 
 ### Methods
 

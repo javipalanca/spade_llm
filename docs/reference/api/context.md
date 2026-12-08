@@ -11,7 +11,8 @@ Manages conversation history and context for LLM interactions.
 ```python
 ContextManager(
     max_tokens: int = 4096,
-    system_prompt: Optional[str] = None
+    system_prompt: Optional[str] = None,
+    context_management: Optional[ContextManagement] = None
 )
 ```
 
@@ -19,6 +20,7 @@ ContextManager(
 
 - `max_tokens` - Maximum context size in tokens
 - `system_prompt` - System instructions for LLM
+- `context_management` - Strategy that selects the history sent to the LLM (see the strategies below)
 
 ### Methods
 
@@ -233,7 +235,12 @@ prompt = context.get_prompt("coding_session")
 
 ## CoordinationContextManager
 
-Context manager tailored for coordination scenarios where a coordinator agent supervises several subagents.
+!!! warning "Deprecated"
+    The `CoordinatorAgent` no longer uses it: each conversation of the coordinator
+    is a coordination of its own (see the [Coordinator Agent guide](../../guides/coordinator-agent.md)).
+    Creating one gives a `DeprecationWarning`.
+
+Context manager that puts the messages of some subagents in one shared conversation.
 
 ```python
 CoordinationContextManager(
@@ -259,7 +266,6 @@ coordination_context = CoordinationContextManager(
     subagent_ids={"traffic@xmpp.local", "alerts@xmpp.local"}
 )
 
-# Attach to CoordinatorAgent via `_context_override` or constructor kwargs
 ```
 
 ## Context Management Strategies

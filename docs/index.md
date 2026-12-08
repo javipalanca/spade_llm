@@ -41,7 +41,7 @@ keywords: SPADE-LLM, multi-agent systems, large language models, OpenAI, GPT, Ol
   },
   "keywords": ["SPADE", "LLM", "multi-agent", "OpenAI", "GPT", "Ollama", "AI", "chatbot", "Python"],
   "softwareVersion": "latest",
-  "requirements": "Python 3.11+",
+  "requirements": "Python 3.11 to 3.14",
   "featureList": [
     "Multi-LLM Provider Support",
     "Advanced Tool System",
@@ -53,7 +53,9 @@ keywords: SPADE-LLM, multi-agent systems, large language models, OpenAI, GPT, Ol
     "Human-in-the-Loop",
     "RAG System",
     "Structured Outputs",
-    "Coordinator Agents"
+    "Multi-Agent Patterns",
+    "A2A Protocol Bridge",
+    "Deterministic Workflows"
   ]
 }
 </script>
@@ -75,8 +77,32 @@ keywords: SPADE-LLM, multi-agent systems, large language models, OpenAI, GPT, Ol
 
   <div class="feature-card">
     <div class="feature-icon">⚡</div>
-    <h3>Advanced Tool System</h3>
-    <p>Function calling with async execution, human-in-the-loop workflows, and LangChain integration.</p>
+    <h3>Tools from Python Functions</h3>
+    <p><code>@tool</code> builds the schema from type hints and docstrings and validates the arguments. Parallel calls, LangChain and MCP tools.</p>
+  </div>
+
+  <div class="feature-card">
+    <div class="feature-icon">🪝</div>
+    <h3>Hooks</h3>
+    <p>Callbacks before and after each message, LLM call and tool call: logging, caching, policies and budgets.</p>
+  </div>
+
+  <div class="feature-card">
+    <div class="feature-icon">🙋</div>
+    <h3>Human-in-the-Loop</h3>
+    <p>Tools that ask a person or need approval pause the conversation until the answer arrives, even after a restart.</p>
+  </div>
+
+  <div class="feature-card">
+    <div class="feature-icon">💾</div>
+    <h3>Durable Conversations</h3>
+    <p>Conversations saved in SQLite or Redis survive restarts. Answers can be streamed while the LLM writes them.</p>
+  </div>
+
+  <div class="feature-card">
+    <div class="feature-icon">🔭</div>
+    <h3>Observability</h3>
+    <p>Tokens and cost per conversation, and OpenTelemetry GenAI traces that follow the messages across agents and machines.</p>
   </div>
 
   <div class="feature-card">
@@ -93,14 +119,20 @@ keywords: SPADE-LLM, multi-agent systems, large language models, OpenAI, GPT, Ol
 
   <div class="feature-card">
     <div class="feature-icon">🌐</div>
-    <h3>MCP<br>Integration</h3>
-    <p>Model Context Protocol server support for external tool integration and service connectivity.</p>
+    <h3>MCP and A2A</h3>
+    <p>MCP servers as tools of the agents, SPADE agents as an MCP server for Claude Desktop and IDEs, and a bridge with A2A agents of other frameworks.</p>
   </div>
 
   <div class="feature-card">
     <div class="feature-icon">🧩</div>
-    <h3>Coordinator Agents</h3>
-    <p>LLM-driven coordinators orchestrate SPADE subagents with shared context, sequential planning, and inter-organization routing.</p>
+    <h3>Multi-Agent Patterns</h3>
+    <p>Agents as tools, coordinators that split tasks among subagents, handoffs and swarms, and agent discovery through XMPP PubSub.</p>
+  </div>
+
+  <div class="feature-card">
+    <div class="feature-icon">🔀</div>
+    <h3>Workflows</h3>
+    <p>Fixed steps with a shared state: sequential, parallel, loops and routes of agents, functions and human approvals, saved after each step and resumed after a restart.</p>
   </div>
 
   <div class="feature-card">
@@ -179,7 +211,7 @@ if __name__ == "__main__":
 </div>
 
 <div style="text-align: center; margin: 2rem 0;">
-  <span class="badge badge--success">Python 3.11+</span>
+  <span class="badge badge--success">Python 3.11–3.14</span>
   <span class="badge badge--info">MIT License</span>
   <span class="badge badge--warning">Beta Release</span>
 </div>
@@ -194,6 +226,11 @@ if __name__ == "__main__":
 - **[Architecture](guides/architecture.md)** - SPADE_LLM general structure
 - **[Providers](guides/providers.md)** - LLM provider configuration
 - **[Tools System](guides/tools-system.md)** - Function calling capabilities
+- **[Hooks](guides/hooks.md)** - Callbacks around messages, LLM calls and tool calls
+- **[Human-in-the-Loop](guides/human-in-the-loop.md)** - Interrupts and tool approvals
+- **[Persistence](guides/persistence.md)** - Conversations that survive restarts
+- **[Streaming](guides/streaming.md)** - Answers shown while the LLM writes them
+- **[Observability](guides/observability.md)** - Tokens, cost and distributed traces
 - **[Memory System](guides/memory.md)** - Agent learning and conversation continuity
 - **[Context Management](guides/context-management.md)** - Context control and message management
 - **[Conversations](guides/conversations.md)** - Conversation lifecycle and management
@@ -209,12 +246,7 @@ if __name__ == "__main__":
 
 ## Examples
 
-Explore the [examples directory](https://github.com/javipalanca/spade_llm/tree/main/examples) for complete working examples:
+The [examples directory](https://github.com/javipalanca/spade_llm/tree/main/examples) has a
+[step-by-step series](reference/examples.md) (`01_hello.py` ... `17_workflow.py`) that runs
+without an LLM or an XMPP server, and bigger showcases with real LLMs and services.
 
-- **`multi_provider_chat.py`** - Chat with different LLM providers
-- **`ollama_with_tools.py`** - Local models with tool calling
-- **`guardrails.py`** - Content filtering and safety controls
-- **`langchain_tools.py`** - LangChain tool integration
-- **`rag_system_ollama_chroma.py`** - Complete RAG system demonstration
-- **`rag_vs_no_rag_demo.py`** - Comparison of responses with and without RAG
-- **`valencia_multiagent_trip_planner.py`** - Multi-agent workflow

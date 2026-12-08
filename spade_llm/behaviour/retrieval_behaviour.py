@@ -3,7 +3,6 @@
 import json
 import logging
 import time
-from collections import deque
 from typing import Any, Callable, Dict, List, Optional
 
 from spade.behaviour import CyclicBehaviour
@@ -11,6 +10,7 @@ from spade.message import Message
 from typing_extensions import TypedDict
 
 from ..rag.retrievers import BaseRetriever
+from ..tracing import extract_trace_context, inject_trace_context, start_span
 from ..utils.retrieval_utils import create_retrieval_response_body
 
 logger = logging.getLogger("spade_llm.behaviour")
@@ -65,9 +65,6 @@ class RetrievalBehaviour(CyclicBehaviour):
         self.default_k = default_k
         self.on_retrieval_complete = on_retrieval_complete
 
-        # Track processed messages to avoid duplicates (with max size to prevent memory leak)
-        self._processed_messages: deque = deque(maxlen=1000)
-
         # Statistics tracking
         self._stats: RetrievalStats = {
             "total_queries": 0,
@@ -90,15 +87,19 @@ class RetrievalBehaviour(CyclicBehaviour):
         if not msg:
             return
 
-        # Check if we've already processed this message
-        if msg.id in self._processed_messages:
-            logger.debug(f"Skipping already processed message {msg.id}")
-            return
-
-        # Mark message as processed
-        self._processed_messages.append(msg.id)
         logger.debug(f"RetrievalBehaviour received message: {msg}")
 
+        agent_name = str(self.agent.jid.bare) if getattr(self, "agent", None) else None
+        with start_span(
+            f"retrieval {agent_name}" if agent_name else "retrieval",
+            kind="server",
+            parent=extract_trace_context(msg),
+            attributes={"spade_llm.message.sender": str(msg.sender) if msg.sender else None},
+        ):
+            await self._process_query(msg)
+
+    async def _process_query(self, msg: Message) -> None:
+        """Answer one retrieval query."""
         # Extract query and parameters from message
         try:
             query_data = self._parse_query_message(msg)
@@ -221,6 +222,7 @@ class RetrievalBehaviour(CyclicBehaviour):
         reply.set_metadata("query", query)
         reply.set_metadata("num_results", str(len(results)))
         reply.set_metadata("retrieval_time", str(round(retrieval_time, 3)))
+        inject_trace_context(reply)
 
         logger.info(f"Sending {len(results)} results to {recipient}")
 
@@ -246,6 +248,7 @@ class RetrievalBehaviour(CyclicBehaviour):
         reply.body = json.dumps(error_data, indent=2)
         reply.thread = original_msg.thread
         reply.set_metadata("message_type", "retrieval_error")
+        inject_trace_context(reply)
 
         logger.info(f"Sending error response to {recipient}")
 

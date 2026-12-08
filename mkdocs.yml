@@ -120,23 +120,38 @@ nav:
     - Architecture: guides/architecture.md
     - Providers: guides/providers.md
     - Tools System: guides/tools-system.md
+    - Hooks: guides/hooks.md
     - Structured Output: guides/structured-output.md
     - RAG System: guides/rag-system.md
     - Context Management: guides/context-management.md
     - Memory System: guides/memory.md
     - Memory Architecture: guides/memory-architecture.md
+    - Multi-Agent Patterns: guides/multi-agent.md
     - Coordinator Agent: guides/coordinator-agent.md
+    - Workflows: guides/workflows.md
     - Conversations: guides/conversations.md
     - Human-in-the-Loop: guides/human-in-the-loop.md
+    - Persistence: guides/persistence.md
+    - Streaming: guides/streaming.md
+    - Observability: guides/observability.md
+    - Testing Agents: guides/testing.md
     - Guardrails: guides/guardrails.md
     - Routing: guides/routing.md
     - MCP: guides/mcp.md
+    - Protocols (MCP server, A2A): guides/protocols.md
   - API Reference:
     - reference/index.md
     - Agent: reference/api/agent.md
     - Behaviour: reference/api/behaviour.md
+    - Multi-Agent: reference/api/multiagent.md
+    - Protocols: reference/api/protocols.md
+    - Workflows: reference/api/workflows.md
     - Providers: reference/api/providers.md
     - Tools: reference/api/tools.md
+    - Hooks: reference/api/hooks.md
+    - Interrupts: reference/api/interrupts.md
+    - Persistence: reference/api/persistence.md
+    - Observability: reference/api/observability.md
     - RAG: reference/api/rag.md
     - Context: reference/api/context.md
     - Memory: reference/api/memory.md

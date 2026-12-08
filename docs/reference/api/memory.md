@@ -17,7 +17,7 @@ AgentInteractionMemory(
 
 **Parameters:**
 - `agent_id` (str): Unique identifier for the agent
-- `memory_path` (str, optional): Custom memory storage directory path
+- `memory_path` (str, optional): Custom memory storage directory path (default: `SPADE_LLM_MEMORY_PATH`, or `spade_llm/data/agent_memory`)
 
 **Example:**
 
@@ -135,21 +135,21 @@ Clear memory for a specific conversation.
 success = memory.clear_conversation("user1_session")
 ```
 
-#### get_all_conversations()
+#### get_all_interactions()
 
 ```python
-def get_all_conversations(self) -> List[str]
+def get_all_interactions(self) -> Dict
 ```
 
-Get list of all conversation IDs with stored memory.
+Get all stored information, by conversation ID.
 
 **Returns:**
-- `List[str]`: List of conversation IDs
+- `Dict`: `{conversation_id: [{"content": ..., "timestamp": ...}, ...]}`
 
 **Example:**
 
 ```python
-conversations = memory.get_all_conversations()
+conversations = list(memory.get_all_interactions())
 # Returns: ["user1_session", "user2_session", "api_session"]
 ```
 
@@ -169,8 +169,8 @@ AgentBaseMemory(
 
 **Parameters:**
 - `agent_id` (str): Unique identifier for the agent
-- `memory_path` (str, optional): Custom memory storage directory path or ":memory:" for in-memory storage
-- `backend` (MemoryBackend, optional): Custom memory backend implementation
+- `memory_path` (str, optional): Directory of the SQLite database (default: `SPADE_LLM_MEMORY_PATH`, or `spade_llm/data/agent_memory`). The file is `<agent_id>_base_memory.db`. `":memory:"` keeps the database in RAM (lost when the process ends)
+- `backend` (MemoryBackend, optional): Custom memory backend implementation (`memory_path` is then ignored)
 
 **Example:**
 
@@ -195,27 +195,15 @@ memory = AgentBaseMemory(
 
 ### Async Methods
 
-#### initialize()
-
-```python
-async def initialize(self) -> None
-```
-
-Initialize the memory backend and create necessary database structures.
-
-**Example:**
-
-```python
-await memory.initialize()
-```
+The backend is initialized automatically on the first call.
 
 #### store_memory()
 
 ```python
 async def store_memory(
     self,
-    content: str,
     category: str,
+    content: str,
     context: Optional[str] = None,
     confidence: float = 1.0
 ) -> str
@@ -224,10 +212,10 @@ async def store_memory(
 Store information in long-term memory.
 
 **Parameters:**
+- `category` (str): Memory category (`fact`, `pattern`, `preference`, `capability`); other values raise `ValueError`
 - `content` (str): Information content to store
-- `category` (str): Memory category (`fact`, `pattern`, `preference`, `capability`)
 - `context` (str, optional): Additional context information
-- `confidence` (float, optional): Confidence score (0.0 to 1.0), defaults to 1.0
+- `confidence` (float, optional): Confidence score (0.0 to 1.0, otherwise `ValueError`), defaults to 1.0
 
 **Returns:**
 - `str`: Unique memory identifier
@@ -236,8 +224,8 @@ Store information in long-term memory.
 
 ```python
 memory_id = await memory.store_memory(
-    content="API endpoint requires authentication header",
     category="fact",
+    content="API endpoint requires authentication header",
     context="API integration discussion",
     confidence=0.9
 )
@@ -249,8 +237,7 @@ memory_id = await memory.store_memory(
 async def search_memories(
     self,
     query: str,
-    limit: int = 10,
-    category: Optional[str] = None
+    limit: int = 10
 ) -> List[MemoryEntry]
 ```
 
@@ -259,7 +246,6 @@ Search through stored memories.
 **Parameters:**
 - `query` (str): Search query string
 - `limit` (int, optional): Maximum number of results, defaults to 10
-- `category` (str, optional): Filter by memory category
 
 **Returns:**
 - `List[MemoryEntry]`: List of matching memory entries
@@ -269,8 +255,7 @@ Search through stored memories.
 ```python
 results = await memory.search_memories(
     query="API authentication",
-    limit=5,
-    category="fact"
+    limit=5
 )
 ```
 
@@ -280,7 +265,7 @@ results = await memory.search_memories(
 async def get_memories_by_category(
     self,
     category: str,
-    limit: int = 10
+    limit: int = 50
 ) -> List[MemoryEntry]
 ```
 
@@ -288,7 +273,7 @@ Get memories by category.
 
 **Parameters:**
 - `category` (str): Memory category to retrieve
-- `limit` (int, optional): Maximum number of results, defaults to 10
+- `limit` (int, optional): Maximum number of results, defaults to 50
 
 **Returns:**
 - `List[MemoryEntry]`: List of memory entries in category
@@ -320,41 +305,6 @@ Get most recently accessed memories.
 
 ```python
 recent = await memory.get_recent_memories(limit=5)
-```
-
-#### update_memory()
-
-```python
-async def update_memory(
-    self,
-    memory_id: str,
-    content: Optional[str] = None,
-    category: Optional[str] = None,
-    context: Optional[str] = None,
-    confidence: Optional[float] = None
-) -> bool
-```
-
-Update existing memory entry.
-
-**Parameters:**
-- `memory_id` (str): Memory identifier to update
-- `content` (str, optional): New content
-- `category` (str, optional): New category
-- `context` (str, optional): New context
-- `confidence` (float, optional): New confidence score
-
-**Returns:**
-- `bool`: True if successful, False otherwise
-
-**Example:**
-
-```python
-success = await memory.update_memory(
-    memory_id="mem_123",
-    content="Updated API endpoint information",
-    confidence=0.95
-)
 ```
 
 #### delete_memory()
@@ -397,10 +347,9 @@ Get memory usage statistics.
 stats = await memory.get_memory_stats()
 # Returns: {
 #     "total_memories": 150,
-#     "categories": {"fact": 50, "pattern": 30, "preference": 40, "capability": 30},
-#     "avg_confidence": 0.85,
-#     "oldest_memory": "2025-01-01T00:00:00Z",
-#     "newest_memory": "2025-01-10T12:00:00Z"
+#     "category_counts": {"fact": 50, "pattern": 30, "preference": 40, "capability": 30},
+#     "oldest_memory": "2025-01-01 00:00:00",
+#     "newest_memory": "2025-01-10 12:00:00"
 # }
 ```
 
@@ -427,14 +376,14 @@ Data structure representing a memory entry.
 ```python
 @dataclass
 class MemoryEntry:
-    id: str
     agent_id: str
     category: str
     content: str
     context: Optional[str] = None
     confidence: float = 1.0
-    created_at: datetime
-    last_accessed: datetime
+    id: Optional[str] = None              # a UUID by default
+    created_at: Optional[datetime] = None  # now by default
+    last_accessed: Optional[datetime] = None  # now by default
     access_count: int = 0
 ```
 
@@ -467,282 +416,75 @@ memory_entry = MemoryEntry(
 
 ## Memory Tools
 
-### Interaction Memory Tools
+When a memory is enabled in `LLMAgent`, its tools are registered automatically.
 
-#### remember_interaction_info
+### Interaction Memory Tool
 
-Tool function for storing conversation-specific information.
+`AgentMemoryTool` (`from spade_llm.memory import AgentMemoryTool`) gives the LLM one tool:
 
-```python
-def remember_interaction_info(information: str) -> str
-```
-
-**Parameters:**
-- `information` (str): Information to store in memory
-
-**Returns:**
-- `str`: Confirmation message
-
-**LLM Tool Schema:**
-
-```json
-{
-    "name": "remember_interaction_info",
-    "description": "Store important information for future reference in this conversation",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "information": {
-                "type": "string",
-                "description": "Important information to remember for this conversation"
-            }
-        },
-        "required": ["information"]
-    }
-}
-```
+| Tool | Parameters | What it does |
+|------|------------|--------------|
+| `remember_interaction_info` | `information` (string, required) | Stores a piece of information about the current conversation (APIs, preferences, capabilities of the other agent...) |
 
 ### Agent Base Memory Tools
 
-#### store_memory
+`create_base_memory_tools(base_memory)` returns three tools:
 
-Tool function for storing information in long-term memory.
-
-```python
-def store_memory(
-    content: str,
-    category: str,
-    context: Optional[str] = None
-) -> str
-```
-
-**Parameters:**
-- `content` (str): Information content to store
-- `category` (str): Memory category (`fact`, `pattern`, `preference`, `capability`)
-- `context` (str, optional): Additional context information
-
-**Returns:**
-- `str`: Confirmation message with memory ID
-
-**LLM Tool Schema:**
-
-```json
-{
-    "name": "store_memory",
-    "description": "Store information in long-term memory with category classification",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "content": {
-                "type": "string",
-                "description": "Information content to store"
-            },
-            "category": {
-                "type": "string",
-                "enum": ["fact", "pattern", "preference", "capability"],
-                "description": "Memory category for organization"
-            },
-            "context": {
-                "type": "string",
-                "description": "Additional context information (optional)"
-            }
-        },
-        "required": ["content", "category"]
-    }
-}
-```
-
-#### search_memories
-
-Tool function for searching through stored memories.
+| Tool | Parameters | What it does |
+|------|------------|--------------|
+| `store_memory` | `category` (`fact` \| `pattern` \| `preference` \| `capability`, required), `content` (string, required), `context` (string), `confidence` (number 0-1, default 1.0) | Stores a long-term memory |
+| `search_memories` | `query` (string, required), `limit` (integer 1-20, default 10) | Searches the memories by content |
+| `list_memories` | `category` (`fact` \| `pattern` \| `preference` \| `capability`, required), `limit` (integer 1-50, default 20) | Lists the memories of a category |
 
 ```python
-def search_memories(
-    query: str,
-    limit: Optional[int] = 10,
-    category: Optional[str] = None
-) -> str
-```
+from spade_llm.memory import AgentBaseMemory, create_base_memory_tools
 
-**Parameters:**
-- `query` (str): Search query string
-- `limit` (int, optional): Maximum number of results, defaults to 10
-- `category` (str, optional): Filter by memory category
-
-**Returns:**
-- `str`: Formatted search results
-
-**LLM Tool Schema:**
-
-```json
-{
-    "name": "search_memories",
-    "description": "Search through stored memories for relevant information",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "query": {
-                "type": "string",
-                "description": "Search query string"
-            },
-            "limit": {
-                "type": "integer",
-                "description": "Maximum number of results to return (default: 10)"
-            },
-            "category": {
-                "type": "string",
-                "enum": ["fact", "pattern", "preference", "capability"],
-                "description": "Filter by memory category (optional)"
-            }
-        },
-        "required": ["query"]
-    }
-}
-```
-
-#### list_memories
-
-Tool function for listing memories by category.
-
-```python
-def list_memories(
-    category: Optional[str] = None,
-    limit: Optional[int] = 10
-) -> str
-```
-
-**Parameters:**
-- `category` (str, optional): Memory category to list, if None lists recent memories
-- `limit` (int, optional): Maximum number of results, defaults to 10
-
-**Returns:**
-- `str`: Formatted list of memories
-
-**LLM Tool Schema:**
-
-```json
-{
-    "name": "list_memories",
-    "description": "List memories by category or view recent memories",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "category": {
-                "type": "string",
-                "enum": ["fact", "pattern", "preference", "capability"],
-                "description": "Memory category to list (optional, lists recent if not specified)"
-            },
-            "limit": {
-                "type": "integer",
-                "description": "Maximum number of results to return (default: 10)"
-            }
-        },
-        "required": []
-    }
-}
+base_memory = AgentBaseMemory("agent@example.com")
+tools = create_base_memory_tools(base_memory)  # [store_memory, search_memories, list_memories]
 ```
 
 ## Memory Backends
 
 ### MemoryBackend (Abstract Base Class)
 
-Abstract interface for memory storage backends.
+Interface of the storage used by `AgentBaseMemory` (`from spade_llm.memory.backends import MemoryBackend`):
 
 ```python
-from abc import ABC, abstractmethod
-from typing import List, Optional, Dict, Any
-
 class MemoryBackend(ABC):
-    """Abstract base class for memory storage backends"""
-
-    @abstractmethod
-    async def initialize(self) -> None:
-        """Initialize the backend"""
-        pass
-
-    @abstractmethod
-    async def store_memory(self, entry: MemoryEntry) -> str:
-        """Store a memory entry"""
-        pass
-
-    @abstractmethod
-    async def search_memories(
-        self,
-        agent_id: str,
-        query: str,
-        limit: int = 10,
-        category: Optional[str] = None
-    ) -> List[MemoryEntry]:
-        """Search memories"""
-        pass
-
-    @abstractmethod
-    async def get_memories_by_category(
-        self,
-        agent_id: str,
-        category: str,
-        limit: int = 10
-    ) -> List[MemoryEntry]:
-        """Get memories by category"""
-        pass
-
-    @abstractmethod
-    async def get_recent_memories(
-        self,
-        agent_id: str,
-        limit: int = 10
-    ) -> List[MemoryEntry]:
-        """Get recent memories"""
-        pass
-
-    @abstractmethod
-    async def update_memory(
-        self,
-        memory_id: str,
-        **updates
-    ) -> bool:
-        """Update a memory entry"""
-        pass
-
-    @abstractmethod
-    async def delete_memory(self, memory_id: str) -> bool:
-        """Delete a memory entry"""
-        pass
-
-    @abstractmethod
-    async def get_memory_stats(self, agent_id: str) -> Dict[str, Any]:
-        """Get memory statistics"""
-        pass
-
-    @abstractmethod
-    async def cleanup(self) -> None:
-        """Clean up backend resources"""
-        pass
+    async def initialize(self) -> None: ...
+    async def store_memory(self, entry: MemoryEntry) -> str: ...
+    async def get_memories_by_category(self, agent_id: str, category: str, limit: int = 50) -> List[MemoryEntry]: ...
+    async def search_memories(self, agent_id: str, query: str, limit: int = 10) -> List[MemoryEntry]: ...
+    async def get_recent_memories(self, agent_id: str, limit: int = 10) -> List[MemoryEntry]: ...
+    async def update_access(self, memory_id: str) -> None: ...
+    async def delete_memory(self, memory_id: str) -> bool: ...
+    async def get_memory_stats(self, agent_id: str) -> dict: ...
+    async def cleanup(self) -> None: ...
 ```
 
-### SqliteBackend
+### SQLiteMemoryBackend
 
-SQLite implementation of the memory backend.
+SQLite implementation of the memory backend (uses `aiosqlite`). It is the default backend of
+`AgentBaseMemory`.
 
 ```python
-from spade_llm.memory.backends.sqlite_backend import SqliteBackend
+from spade_llm.memory import AgentBaseMemory
+from spade_llm.memory.backends import SQLiteMemoryBackend
 
-backend = SqliteBackend(database_path="/path/to/memory.db")
-await backend.initialize()
+# File database
+backend = SQLiteMemoryBackend("/path/to/memory.db")
+
+# In-memory database (lost when the process ends)
+backend = SQLiteMemoryBackend(":memory:")
+
+memory = AgentBaseMemory("agent@example.com", backend=backend)
 ```
-
-**Features:**
-- Async SQLite operations using `aiosqlite`
-- Full-text search capabilities
-- Optimized indexing for fast queries
-- ACID compliance for data integrity
-- Concurrent access support
 
 ## Storage Formats
 
 ### Interaction Memory Storage
 
-**File Path**: `{memory_path}/{safe_agent_id}_interactions.json`
+**File Path**: `{memory_path}/{safe_agent_id}_interactions.json` (`@` and `/` of the JID are replaced by `_`)
 
 **JSON Structure:**
 ```json
@@ -752,11 +494,7 @@ await backend.initialize()
         "conversation_id": [
             {
                 "content": "User prefers JSON responses",
-                "timestamp": "2025-01-10T10:30:00.000Z"
-            },
-            {
-                "content": "API token: db_token_123",
-                "timestamp": "2025-01-10T10:35:00.000Z"
+                "timestamp": "2025-01-10T10:30:00.000000"
             }
         ]
     }
@@ -782,38 +520,25 @@ CREATE TABLE agent_memories (
 );
 
 CREATE INDEX idx_agent_category ON agent_memories(agent_id, category);
-CREATE INDEX idx_content_search ON agent_memories(content);
-CREATE INDEX idx_created_at ON agent_memories(created_at);
+CREATE INDEX idx_agent_recent ON agent_memories(agent_id, last_accessed DESC);
+CREATE INDEX idx_agent_content ON agent_memories(agent_id, content);
 ```
 
 ## LLMAgent Integration
 
 ### Configuration Parameters
 
-```python
-from spade_llm.agent import LLMAgent
+- `interaction_memory: Union[bool, Tuple[bool, str]] = False`
+- `agent_base_memory: Union[bool, Tuple[bool, str]] = False`
 
-agent = LLMAgent(
-    jid="agent@example.com",
-    password="password",
-    provider=provider,
-
-    # Memory configuration
-    interaction_memory: Union[bool, Tuple[bool, str]] = False,
-    agent_base_memory: Union[bool, Tuple[bool, str]] = False,
-
-    # Memory path (alternative to tuple syntax)
-    memory_path: Optional[str] = None,
-
-    # System prompt with memory instructions
-    system_prompt: str = "You have memory capabilities..."
-)
-```
-
-### Memory Path Configuration
+`True` uses the directory of the `SPADE_LLM_MEMORY_PATH` environment variable, or else
+`spade_llm/data/agent_memory` (relative to the working directory); `(True, "/custom/path")`
+uses another one. `agent_base_memory=(True, ":memory:")` keeps the base memory in RAM.
 
 ```python
-# Boolean flags (uses default or environment path)
+from spade_llm import LLMAgent
+
+# Default directory
 agent = LLMAgent(
     jid="agent@example.com",
     password="password",
@@ -822,7 +547,7 @@ agent = LLMAgent(
     agent_base_memory=True
 )
 
-# Tuple syntax with custom paths
+# Custom directories
 agent = LLMAgent(
     jid="agent@example.com",
     password="password",
@@ -830,48 +555,26 @@ agent = LLMAgent(
     interaction_memory=(True, "/custom/interaction/path"),
     agent_base_memory=(True, "/custom/base/path")
 )
-
-# Environment variable
-import os
-os.environ['SPADE_LLM_MEMORY_PATH'] = "/custom/memory/path"
 ```
 
-### Tool Auto-Registration
-
-When memory is enabled, tools are automatically registered:
-
-```python
-# Interaction memory tools
-if interaction_memory:
-    agent.register_tool(remember_interaction_info)
-
-# Agent base memory tools
-if agent_base_memory:
-    agent.register_tool(store_memory)
-    agent.register_tool(search_memories)
-    agent.register_tool(list_memories)
-```
+The memories are available as `agent.interaction_memory` and `agent.agent_base_memory`
+(`None` when disabled).
 
 ## Example Usage
 
 ### Complete Integration Example
 
 ```python
-import asyncio
-from spade_llm.agent import LLMAgent
-from spade_llm.providers import LLMProvider
-from spade_llm.memory import AgentBaseMemory, AgentInteractionMemory
+import spade
 
-async def memory_integration_example():
-    # Create provider
-    provider = LLMProvider(
-        model="gpt-5-nano",
-        api_key="your-api-key",
-    )
+from spade_llm import LLMAgent, LLMProvider
 
-    # Create agent with both memory types
+
+async def main():
+    provider = LLMProvider(model="gpt-5-nano", api_key="your-api-key")
+
     agent = LLMAgent(
-        jid="memory_agent@example.com",
+        jid="memory_agent@localhost",
         password="password",
         provider=provider,
         interaction_memory=True,
@@ -880,48 +583,31 @@ async def memory_integration_example():
 
         Use remember_interaction_info for conversation-specific information.
         Use store_memory, search_memories, and list_memories for long-term learning.
-        """
+        """,
     )
 
-    # Access memory instances directly
-    interaction_memory = agent.interaction_memory
-    base_memory = agent.agent_base_memory
-
     # Direct memory operations
-    if interaction_memory:
-        interaction_memory.add_information("conv_1", "User prefers JSON")
-        summary = interaction_memory.get_context_summary("conv_1")
-        print(f"Interaction memory: {summary}")
+    agent.interaction_memory.add_information("conv_1", "User prefers JSON")
+    print(agent.interaction_memory.get_context_summary("conv_1"))
 
-    if base_memory:
-        await base_memory.initialize()
-
-        # Store a fact
-        memory_id = await base_memory.store_memory(
-            content="API requires authentication",
-            category="fact",
-            context="API integration"
-        )
-
-        # Search memories
-        results = await base_memory.search_memories("API")
-        print(f"Found {len(results)} relevant memories")
-
-        # Get statistics
-        stats = await base_memory.get_memory_stats()
-        print(f"Memory statistics: {stats}")
-
-        await base_memory.cleanup()
+    base_memory = agent.agent_base_memory
+    await base_memory.store_memory(
+        category="fact",
+        content="API requires authentication",
+        context="API integration",
+    )
+    results = await base_memory.search_memories("API")
+    print(f"Found {len(results)} relevant memories")
+    print(await base_memory.get_memory_stats())
 
     await agent.start()
-    print("Agent started with memory capabilities")
-
-    # Agent will automatically use memory during conversations
-    await asyncio.sleep(10)
+    # ... the agent uses its memory tools during conversations ...
     await agent.stop()
+    await base_memory.cleanup()
+
 
 if __name__ == "__main__":
-    asyncio.run(memory_integration_example())
+    spade.run(main())
 ```
 
 ## Performance Considerations
@@ -929,44 +615,29 @@ if __name__ == "__main__":
 ### Memory Usage
 
 - **Interaction Memory**: Minimal memory overhead, JSON-based storage
-- **Agent Base Memory**: SQLite database, efficient indexing, query optimization
+- **Agent Base Memory**: SQLite database with indexes on category, recency and content
 
 ### Storage Limits
 
 - **File System**: Consider disk space for database growth
-- **Concurrent Access**: SQLite handles multiple connections efficiently
-- **Query Performance**: Indexed searches scale well with database size
+- **Query Performance**: Content search uses `LIKE`; keep queries specific
 
 ### Optimization Tips
 
 1. **Use appropriate memory types** for different use cases
 2. **Limit search results** to avoid performance issues
-3. **Regular cleanup** of old or unused memories
-4. **Monitor database size** and implement archiving strategies
-5. **Use specific search queries** for better performance
+3. **Delete old or unused memories** with `delete_memory()`
+4. **Monitor database size** with `get_memory_stats()`
 
 ## Error Handling
 
-### Common Exceptions
+`store_memory()` raises `ValueError` for an unknown category or a confidence outside
+0.0-1.0. The memory tools catch errors and return them to the LLM as text. Database errors
+of the SQLite backend are logged.
 
 ```python
-from spade_llm.memory.exceptions import (
-    MemoryInitializationError,
-    MemoryStorageError,
-    MemorySearchError,
-    MemoryBackendError
-)
-
 try:
-    await memory.initialize()
-    await memory.store_memory("content", "fact")
-    results = await memory.search_memories("query")
-except MemoryInitializationError as e:
-    print(f"Failed to initialize memory: {e}")
-except MemoryStorageError as e:
-    print(f"Failed to store memory: {e}")
-except MemorySearchError as e:
-    print(f"Search failed: {e}")
-except MemoryBackendError as e:
-    print(f"Backend error: {e}")
+    await memory.store_memory("opinion", "content")
+except ValueError as e:
+    print(f"Invalid memory: {e}")
 ```

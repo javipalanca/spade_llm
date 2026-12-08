@@ -46,7 +46,7 @@ just
 
 #### Docstring Format
 
-```python
+````python
 def example_function(param1: str, param2: int = 0) -> str:
     """Brief description of the function.
 
@@ -72,11 +72,11 @@ def example_function(param1: str, param2: int = 0) -> str:
     """
     # Implementation here
     pass
-```
+````
 
 #### Class Documentation
 
-```python
+````python
 class ExampleClass:
     """Brief description of the class.
 
@@ -101,7 +101,7 @@ class ExampleClass:
             param: Configuration parameter
         """
         self.attribute1 = param
-```
+````
 
 
 This development guide should help you contribute to SPADE_LLM. For specific questions, check the existing issues or create a new one.

@@ -63,3 +63,10 @@ site/
 
 # other
 notes/
+
+# Files made by the showcases
+examples/showcases/.vector_db/
+examples/showcases/coordinator_report.txt
+examples/showcases/coordinator_params_predict/tuning_result_*.json
+published_document_*.txt
+valencia_trip_plan_*.txt

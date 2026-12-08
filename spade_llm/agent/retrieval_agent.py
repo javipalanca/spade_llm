@@ -34,6 +34,7 @@ class RetrievalAgent(Agent):
         default_k: int = 4,
         on_retrieval_complete: Optional[Callable[[str, List[Any]], None]] = None,
         verify_security: bool = False,
+        **kwargs: Any,
     ):
         """
         Initialize agent.
@@ -47,8 +48,9 @@ class RetrievalAgent(Agent):
             on_retrieval_complete: Callback function when retrieval completes
                                   (receives query and results)
             verify_security: Whether to verify security certificates
+            **kwargs: Other arguments of ``spade.agent.Agent`` (e.g. ``port``).
         """
-        super().__init__(jid, password, verify_security=verify_security)
+        super().__init__(jid, password, verify_security=verify_security, **kwargs)
 
         self.retriever = retriever
         self.reply_to = reply_to

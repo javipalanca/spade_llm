@@ -59,6 +59,8 @@ class TestStructuredOutputWithoutTools:
 
         await behaviour.run()
 
+        await behaviour.wait_pending()
+
         # Should have sent the structured response as JSON
         behaviour.send.assert_called_once()
         sent = behaviour.send.call_args[0][0]
@@ -89,6 +91,8 @@ class TestStructuredOutputWithTools:
         behaviour.send = AsyncMock()
 
         await behaviour.run()
+
+        await behaviour.wait_pending()
 
         # Provider should have been called exactly twice:
         # 1. With tools (including ready signal tool) => returns tool call
@@ -130,6 +134,8 @@ class TestStructuredOutputWithTools:
 
         await behaviour.run()
 
+        await behaviour.wait_pending()
+
         # Should have called provider 3 times:
         # 1. With tools => returns simple_tool call
         # 2. With tools => returns ready signal call
@@ -162,6 +168,8 @@ class TestStructuredOutputWithTools:
         behaviour.send = AsyncMock()
 
         await behaviour.run()
+
+        await behaviour.wait_pending()
 
         # simple_tool should be in context results (executed before ready signal)
         conv_id = mock_message.thread or f"{mock_message.sender}_{mock_message.to}"
@@ -199,6 +207,8 @@ class TestStructuredOutputFallbackAndErrors:
 
         await behaviour.run()
 
+        await behaviour.wait_pending()
+
         # Should still send a response (fallback to text)
         behaviour.send.assert_called_once()
 
@@ -212,6 +222,8 @@ class TestStructuredOutputFallbackAndErrors:
         behaviour.send = AsyncMock()
 
         await behaviour.run()
+
+        await behaviour.wait_pending()
 
         # Should send error message
         behaviour.send.assert_called_once()

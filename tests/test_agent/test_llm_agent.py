@@ -152,16 +152,14 @@ class TestLLMAgentToolManagement:
 
         assert len(agent.tools) == 0
 
-        # Mock the behaviour's register_tool method
-        agent.llm_behaviour.register_tool = Mock()
-
         agent.add_tool(mock_simple_tool)
 
         assert len(agent.tools) == 1
         assert agent.tools[0] == mock_simple_tool
 
-        # Should also register with behaviour
-        agent.llm_behaviour.register_tool.assert_called_once_with(mock_simple_tool)
+        # The behaviour shares the agent's tool list: the tool is offered once
+        assert agent.llm_behaviour.tools is agent.tools
+        assert agent.llm_behaviour.tools.count(mock_simple_tool) == 1
 
     def test_get_tools(self, mock_llm_provider, mock_simple_tool, mock_async_tool):
         """Test getting tools from the agent."""
@@ -258,15 +256,12 @@ class TestLLMAgentIntegration:
         """Test that tools are consistently registered between agent and behaviour."""
         agent = LLMAgent(jid="test@localhost", password="password", provider=mock_llm_provider)
 
-        # Mock the behaviour's register_tool method
-        agent.llm_behaviour.register_tool = Mock()
-
         # Add tool to agent
         agent.add_tool(mock_simple_tool)
 
         # Check that tool is in both agent and behaviour
         assert mock_simple_tool in agent.tools
-        agent.llm_behaviour.register_tool.assert_called_once_with(mock_simple_tool)
+        assert agent.llm_behaviour.get_tools().count(mock_simple_tool) == 1
 
         # Check that get_tools returns the same tools
         assert agent.get_tools() == agent.tools
@@ -321,9 +316,6 @@ class TestLLMAgentEdgeCases:
         """Test adding the same tool multiple times."""
         agent = LLMAgent(jid="test@localhost", password="password", provider=mock_llm_provider)
 
-        # Mock the behaviour's register_tool method
-        agent.llm_behaviour.register_tool = Mock()
-
         # Add same tool twice
         agent.add_tool(mock_simple_tool)
         agent.add_tool(mock_simple_tool)
@@ -333,8 +325,8 @@ class TestLLMAgentEdgeCases:
         assert agent.tools[0] is mock_simple_tool
         assert agent.tools[1] is mock_simple_tool
 
-        # Should call register_tool twice
-        assert agent.llm_behaviour.register_tool.call_count == 2
+        # The behaviour sees the same list (no extra copies)
+        assert agent.llm_behaviour.tools is agent.tools
 
     def test_very_long_jid(self, mock_llm_provider):
         """Test with very long JID."""
@@ -360,3 +352,110 @@ class TestLLMAgentEdgeCases:
 
         assert len(agent.tools) == 100
         assert all(tool in agent.tools for tool in tools)
+
+
+class TestLLMAgentP0Regressions:
+    """Regressions found reviewing spade_llm against SPADE 4.2."""
+
+    @pytest.mark.asyncio
+    async def test_mcp_tools_added_to_an_agent_with_tools_are_offered_once(self, mock_llm_provider, mock_simple_tool):
+        """MCP tools were registered twice when the agent already had tools."""
+        mcp_server = StdioServerConfig(name="test_server", command="python", args=["test.py"])
+        agent = LLMAgent(
+            jid="test@localhost",
+            password="password",
+            provider=mock_llm_provider,
+            tools=[mock_simple_tool],
+            mcp_servers=[mcp_server],
+        )
+        mcp_tool = Mock(name="mcp_tool")
+
+        with patch("spade_llm.agent.llm_agent.get_all_mcp_tools", return_value=[mcp_tool]):
+            with patch.object(agent, "add_behaviour"):
+                await agent.setup()
+
+        assert agent.llm_behaviour.get_tools() == [mock_simple_tool, mcp_tool]
+
+    def test_tool_added_to_a_behaviour_with_its_own_list_is_registered(self, mock_llm_provider, mock_simple_tool):
+        agent = LLMAgent(jid="test@localhost", password="password", provider=mock_llm_provider)
+        agent.llm_behaviour.tools = []  # a behaviour with a list of its own
+
+        agent.add_tool(mock_simple_tool)
+
+        assert agent.llm_behaviour.tools == [mock_simple_tool]
+
+    def test_agent_arguments_are_passed_to_spade(self, mock_llm_provider):
+        agent = LLMAgent(jid="test@localhost", password="password", provider=mock_llm_provider, port=5333)
+        assert agent.xmpp_port == 5333
+
+    def test_unknown_arguments_are_ignored_with_a_warning(self, mock_llm_provider, caplog):
+        agent = LLMAgent(jid="test@localhost", password="password", provider=mock_llm_provider, not_an_option=1)
+        assert agent.llm_behaviour is not None
+        assert "not_an_option" in caplog.text
+
+    def test_behaviour_options_are_forwarded(self, mock_llm_provider):
+        agent = LLMAgent(
+            jid="test@localhost",
+            password="password",
+            provider=mock_llm_provider,
+            max_tool_iterations=3,
+            concurrent_conversations=False,
+            parallel_tool_calls=False,
+        )
+        assert agent.llm_behaviour.max_tool_iterations == 3
+        assert agent.llm_behaviour.concurrent_conversations is False
+        assert agent.llm_behaviour.parallel_tool_calls is False
+
+    @pytest.mark.asyncio
+    async def test_stop_closes_each_mcp_session_once(self, mock_llm_provider):
+        from unittest.mock import AsyncMock
+
+        from spade_llm.mcp import MCPToolAdapter
+
+        agent = LLMAgent(jid="test@localhost", password="password", provider=mock_llm_provider)
+        shared, other = Mock(close=AsyncMock()), Mock(close=AsyncMock())
+        for session in (shared, shared, other):
+            tool = Mock(spec=MCPToolAdapter)
+            tool.session = session
+            agent.tools.append(tool)
+
+        with patch("spade.agent.Agent.stop", new=AsyncMock()) as spade_stop:
+            await agent.stop()
+
+        spade_stop.assert_awaited_once()
+        shared.close.assert_awaited_once()
+        other.close.assert_awaited_once()
+
+
+class TestLLMAgentSettings:
+    """The settings of the agent are kept by its behaviour: there is one copy of each."""
+
+    def test_settings_changed_on_the_agent_are_used_by_the_behaviour(self, mock_llm_provider):
+        agent = LLMAgent(jid="test@localhost", password="password", provider=mock_llm_provider)
+        hooks = agent.hooks
+
+        agent.reply_to = "other@localhost"
+        agent.soft_timeout = 5
+        agent.termination_markers = ["<BYE>"]
+
+        assert agent.llm_behaviour.reply_to == "other@localhost"
+        assert agent.llm_behaviour.soft_timeout == 5
+        assert agent.llm_behaviour.termination_markers == ["<BYE>"]
+        assert agent.hooks is hooks is agent.llm_behaviour.hooks
+
+    def test_added_guardrails_are_applied_once(self, mock_llm_provider):
+        from spade_llm.guardrails import KeywordGuardrail
+
+        first = KeywordGuardrail("first", blocked_keywords=["a"])
+        agent = LLMAgent(
+            jid="test@localhost", password="password", provider=mock_llm_provider, input_guardrails=[first]
+        )
+        second = KeywordGuardrail("second", blocked_keywords=["b"])
+        third = KeywordGuardrail("third", blocked_keywords=["c"])
+
+        agent.add_input_guardrail(second)
+        agent.add_output_guardrail(third)
+
+        assert agent.input_guardrails == [first, second]
+        assert agent.llm_behaviour.input_guardrails == [first, second]
+        assert agent.output_guardrails == [third]

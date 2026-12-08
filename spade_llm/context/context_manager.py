@@ -280,6 +280,38 @@ class ContextManager:
 
         return self._conversations[conv_id]
 
+    def has_conversation(self, conversation_id: str) -> bool:
+        """Whether the conversation is in memory."""
+        return conversation_id in self._conversations
+
+    def export_conversation(self, conversation_id: str) -> Dict[str, Any]:
+        """
+        A copy of a conversation (messages and metadata) that can be saved and imported later.
+
+        Returns:
+            ``{"messages": [...], "metadata": {...}}``
+        """
+        return {
+            "messages": [dict(m) for m in self._conversations.get(conversation_id, [])],
+            "metadata": dict(self._conversation_metadata.get(conversation_id) or {}),
+        }
+
+    def import_conversation(self, conversation_id: str, data: Dict[str, Any]) -> None:
+        """Restore a conversation exported with :meth:`export_conversation` (replaces it if present)."""
+        self._conversations[conversation_id] = [dict(m) for m in data.get("messages") or []]
+        if data.get("metadata"):
+            self._conversation_metadata[conversation_id] = dict(data["metadata"])
+        self._active_conversations.add(conversation_id)
+
+    def forget_conversation(self, conversation_id: str) -> None:
+        """Remove a conversation from memory (unlike :meth:`clear`, nothing of it is kept)."""
+        self._conversations.pop(conversation_id, None)
+        self._conversation_metadata.pop(conversation_id, None)
+        self._output_schemas.pop(conversation_id, None)
+        self._active_conversations.discard(conversation_id)
+        if self._current_conversation_id == conversation_id:
+            self._current_conversation_id = None
+
     def _clean_message_for_llm(self, msg: ContextMessage) -> ContextMessage:
         """
         Remove internal metadata from message for LLM consumption.
@@ -299,6 +331,12 @@ class ContextManager:
         # Include tool_calls if present (for assistant messages with tool calls)
         if msg.get("tool_calls"):
             message_entry["tool_calls"] = msg["tool_calls"]
+
+        # Provider data the model needs to see again (thinking blocks, thought signatures)
+        if msg["role"] == "assistant":
+            for key in ("thinking_blocks", "provider_specific_fields"):
+                if msg.get(key):
+                    message_entry[key] = msg[key]
 
         # Include name if present for user messages
         if msg["role"] == "user" and "name" in msg:

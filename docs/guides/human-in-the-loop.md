@@ -33,6 +33,84 @@ sequenceDiagram
     A->>U: Provides informed answer
 ```
 
+## Two ways to ask a person
+
+| | Blocking (`HumanInTheLoopTool`) | Interrupts (`ctx.interrupt()`, `requires_approval`, `persistent=True`) |
+|---|---|---|
+| While waiting | The tool call waits (up to `timeout`) | The conversation is **paused**; nothing waits |
+| Answer time | Seconds or minutes | Any time: hours, days |
+| Agent restart | The question is lost | The conversation goes on when the answer arrives (with a [conversation store](persistence.md)) |
+| Other messages of the conversation | Wait in the queue | Get "This conversation is waiting for an answer from …" |
+
+Interrupts are the right choice for approvals and for questions to busy people.
+
+## Interrupts
+
+A tool asks with `ctx.interrupt()` (see [Tool context](tools-system.md#tool-context)).
+The first time, the agent sends the question and the conversation stops. When the
+answer arrives, **the tool runs again from the start** and `interrupt()` returns the
+answer, so the code before it must have no side effects:
+
+```python
+from spade_llm import ToolContext, tool
+
+@tool
+def book_table(restaurant: str, ctx: ToolContext) -> str:
+    """Book a table in a restaurant."""
+    people = ctx.interrupt("For how many people?")
+    return f"Table for {people} at {restaurant}"
+```
+
+The question goes to `ctx.interrupt(..., to="supervisor@server")`, or to the agent's
+`interrupt_to`, or by default to the sender of the message being answered:
+
+```python
+agent = LLMAgent(
+    "assistant@server", "password",
+    provider=provider,
+    tools=[book_table],
+    interrupt_to="supervisor@server",           # who answers the questions
+    on_interrupt=lambda pending: print(pending.question),
+    conversation_store=SQLiteConversationStore("conversations.db"),  # survive restarts
+)
+```
+
+The question is a message with `message_type="interrupt"` whose **thread is the
+interrupt id**: the answer is a reply in that thread from the JID that was asked
+(answers from anyone else are not accepted). `ChatAgent` does this for you: when a
+question arrives, the next message of the user is the answer. The [web interface](#web-interface-usage)
+answers in the thread too. `agent.get_pending_interrupts()` lists the questions
+waiting for an answer.
+
+### Tool approvals
+
+A tool with `requires_approval` waits until a person approves each call. The person
+sees the tool and its arguments and answers `yes` (or `ok`, `sí`, `approve`...) to run
+it; any other answer rejects the call, and the LLM is told so (with the answer, so it
+can react to "no, only 100 EUR"):
+
+```python
+@tool(requires_approval=True)
+def delete_file(path: str) -> str:
+    """Delete a file."""
+    ...
+
+def large(to: str, amount: float) -> bool:
+    return amount > 100
+
+@tool(requires_approval=large)   # only some calls need approval
+def pay(to: str, amount: float) -> str:
+    """Pay an amount in EUR."""
+    ...
+```
+
+### Persistent expert questions
+
+`HumanInTheLoopTool(..., persistent=True)` asks the expert with an interrupt instead of
+waiting: the conversation is paused until the expert answers in the web interface.
+
+See [`examples/06_human_in_the_loop.py`](https://github.com/javipalanca/spade_llm/blob/main/examples/06_human_in_the_loop.py).
+
 ## Quick Start
 
 ### 1. Create the Tool
@@ -135,7 +213,8 @@ HumanInTheLoopTool(
     human_expert_jid="expert@server",  # Required: Expert's XMPP address
     timeout=300.0,                     # Optional: Response timeout (seconds)
     name="ask_human_expert",           # Optional: Tool name for LLM
-    description="Custom description"   # Optional: When to use this tool
+    description="Custom description",  # Optional: When to use this tool
+    persistent=False,                  # Optional: pause the conversation with an interrupt
 )
 ```
 

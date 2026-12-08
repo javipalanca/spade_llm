@@ -1,6 +1,7 @@
 """LLM tool implementation for SPADE agents."""
 
 import asyncio
+import inspect
 import logging
 from typing import Any, Callable, Dict
 
@@ -14,6 +15,10 @@ class LLMTool:
     This class standardizes the definition, validation, and execution of tools
     that can be called by large language models during agent interactions.
     """
+
+    #: If True, ``execute`` receives the :class:`~spade_llm.tools.ToolContext` of the
+    #: call as the ``_tool_context`` keyword argument.
+    accepts_tool_context: bool = False
 
     def __init__(
         self,
@@ -80,8 +85,11 @@ class LLMTool:
             The result of the tool execution.
         """
         # Check if function is async
-        if asyncio.iscoroutinefunction(self.func):
+        if inspect.iscoroutinefunction(self.func):
             return await self.func(**kwargs)
-        else:
-            # Run synchronous function in a thread to avoid blocking
-            return await asyncio.to_thread(self.func, **kwargs)
+        # Run synchronous function in a thread to avoid blocking
+        result = await asyncio.to_thread(self.func, **kwargs)
+        if inspect.isawaitable(result):
+            # An async callable not detected as such (e.g. an object with async __call__)
+            result = await result
+        return result

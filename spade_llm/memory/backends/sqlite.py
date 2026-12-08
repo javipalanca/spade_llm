@@ -1,6 +1,7 @@
 """SQLite backend implementation for agent base memory."""
 
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import List
@@ -67,6 +68,15 @@ class SQLiteMemoryBackend(MemoryBackend):
         else:
             # For file-based, return a new connection (to be used with async with)
             return aiosqlite.connect(self.db_path)
+
+    @asynccontextmanager
+    async def _connect(self):
+        """Connection for one operation: the persistent one in memory, a new one for a file."""
+        if self.is_in_memory:
+            yield await self._get_connection()
+        else:
+            async with aiosqlite.connect(self.db_path) as db:
+                yield db
 
     async def _execute_with_connection(self, query_func):
         """Execute a function with the appropriate connection type."""
@@ -373,7 +383,7 @@ class SQLiteMemoryBackend(MemoryBackend):
         await self.initialize()
 
         try:
-            async with aiosqlite.connect(self.db_path) as db:
+            async with self._connect() as db:
                 cursor = await db.execute(
                     """
                     SELECT id, agent_id, category, content, context, confidence,
@@ -421,7 +431,7 @@ class SQLiteMemoryBackend(MemoryBackend):
         await self.initialize()
 
         try:
-            async with aiosqlite.connect(self.db_path) as db:
+            async with self._connect() as db:
                 await db.execute(
                     """
                     UPDATE agent_memories
@@ -452,7 +462,7 @@ class SQLiteMemoryBackend(MemoryBackend):
         await self.initialize()
 
         try:
-            async with aiosqlite.connect(self.db_path) as db:
+            async with self._connect() as db:
                 cursor = await db.execute(
                     """
                     DELETE FROM agent_memories WHERE id = ?
@@ -483,7 +493,7 @@ class SQLiteMemoryBackend(MemoryBackend):
         await self.initialize()
 
         try:
-            async with aiosqlite.connect(self.db_path) as db:
+            async with self._connect() as db:
                 # Get total count
                 cursor = await db.execute(
                     """

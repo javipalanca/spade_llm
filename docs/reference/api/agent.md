@@ -16,13 +16,35 @@ LLMAgent(
     reply_to: Optional[str] = None,
     routing_function: Optional[RoutingFunction] = None,
     system_prompt: Optional[str] = None,
+    context_management: Optional[ContextManagement] = None,
     mcp_servers: Optional[List[MCPServerConfig]] = None,
     tools: Optional[List[LLMTool]] = None,
     termination_markers: Optional[List[str]] = None,
     max_interactions_per_conversation: Optional[int] = None,
     on_conversation_end: Optional[Callable[[str, str], None]] = None,
+    input_guardrails: Optional[List[InputGuardrail]] = None,
+    output_guardrails: Optional[List[OutputGuardrail]] = None,
+    on_guardrail_trigger: Optional[Callable[[GuardrailResult], None]] = None,
+    interaction_memory: Union[bool, Tuple[bool, str]] = False,
+    agent_base_memory: Union[bool, Tuple[bool, str]] = False,
     output_schema: Optional[Type[BaseModel]] = None,
-    verify_security: bool = False
+    soft_timeout: Optional[float] = None,
+    hard_timeout: Optional[float] = None,
+    max_tool_iterations: int = 20,
+    concurrent_conversations: bool = True,
+    parallel_tool_calls: bool = True,
+    hooks: Optional[List[AgentHooks]] = None,
+    conversation_store: Optional[ConversationStore] = None,
+    max_conversations: Optional[int] = None,
+    interrupt_to: Optional[str] = None,
+    on_interrupt: Optional[Callable[[PendingInterrupt], None]] = None,
+    stream: bool = False,
+    stream_interval: float = 0.2,
+    description: Optional[str] = None,
+    skills: Optional[List[str]] = None,
+    directory: bool = False,
+    verify_security: bool = False,
+    **kwargs  # other arguments of spade.agent.Agent, e.g. port
 )
 ```
 
@@ -34,12 +56,34 @@ LLMAgent(
 - `reply_to` - Optional fixed reply destination
 - `routing_function` - Custom routing function
 - `system_prompt` - System instructions for LLM
+- `context_management` - Strategy that controls how much history is sent to the LLM; see [Context Management](../../guides/context-management.md)
+- `mcp_servers` - MCP servers whose tools the agent can use; see [MCP](../../guides/mcp.md)
 - `tools` - List of available tools
 - `termination_markers` - Conversation end markers
 - `max_interactions_per_conversation` - Conversation length limit
 - `on_conversation_end` - Callback when conversation ends
+- `input_guardrails` / `output_guardrails` - Filters for incoming messages and LLM answers; see [Guardrails](../../guides/guardrails.md)
+- `on_guardrail_trigger` - Callback when a guardrail blocks or modifies content
+- `interaction_memory` - Memory of the agent's conversations: `True`, or `(True, "/custom/path")`; see [Memory](../../guides/memory.md)
+- `agent_base_memory` - Long-term memory of the agent: `True`, or `(True, "/custom/path")`; see [Memory](../../guides/memory.md)
 - `output_schema` - Optional Pydantic `BaseModel` class for [structured output](../../guides/structured-output.md). The agent will generate responses conforming to this schema.
+- `soft_timeout` - Seconds after which the tool loop stops and the LLM answers with what it has
+- `hard_timeout` - Seconds after which the processing of a message is cancelled
+- `max_tool_iterations` - LLM turns with tool calls per message before a final answer is forced
+- `concurrent_conversations` - Process different conversations at the same time (messages of one conversation stay in order); see [Concurrent Conversations](../../guides/conversations.md#concurrent-conversations)
+- `parallel_tool_calls` - Run the tool calls of one LLM turn concurrently
+- `hooks` - Callbacks around each message, LLM call and tool call; see [Hooks](../../guides/hooks.md)
+- `conversation_store` - Saves the conversations so they survive a restart; see [Persistence](../../guides/persistence.md)
+- `max_conversations` - Maximum number of conversations kept in memory (least recently used ones are removed, and reloaded from the store when needed)
+- `interrupt_to` - JID that answers the [interrupts and tool approvals](../../guides/human-in-the-loop.md#interrupts) (by default, the sender of the message)
+- `on_interrupt` - Callback called when a conversation is paused by an interrupt
+- `stream` - Send the text of the answers while it is generated; see [Streaming](../../guides/streaming.md)
+- `stream_interval` - Seconds of text in each stream message
+- `description` - What the agent does, in its [card](../../guides/multi-agent.md#directory-and-discovery)
+- `skills` - Keywords of what the agent can do, in its card
+- `directory` - Publish the card in the [directory of agents](../../guides/multi-agent.md#directory-and-discovery) when the agent starts, and remove it when it stops
 - `verify_security` - Enable SSL verification
+- `**kwargs` - Other arguments of `spade.agent.Agent` (e.g. `port`)
 
 ### Methods
 
@@ -68,6 +112,39 @@ Reset conversation limits.
 ```python
 success = agent.reset_conversation("user1_session")
 ```
+
+#### add_hook(hook)
+
+Add a [hook](../../guides/hooks.md) to the agent.
+
+#### get_usage(conversation_id: Optional[str] = None) -> Usage
+
+LLM calls, tokens and cost of a conversation, or of all of them; see [Observability](../../guides/observability.md).
+
+#### get_pending_interrupts(conversation_id: Optional[str] = None) -> List[PendingInterrupt]
+
+The questions waiting for an answer.
+
+#### forget_conversation(conversation_id: str)
+
+Remove a conversation from memory (it stays in the conversation store).
+
+#### ask_agent(to: str, body: str, timeout: Optional[float] = 120.0, thread: Optional[str] = None) -> Optional[str]
+
+Send a message to another agent and wait for its answer (`None` if it does not
+arrive in time); see [Agent as a tool](../../guides/multi-agent.md#agent-as-a-tool).
+
+```python
+answer = await agent.ask_agent("translator@localhost", "Hola, mundo")
+```
+
+#### find_agents(query: Optional[str] = None, skill: Optional[str] = None) -> List[AgentCard]
+
+The agents of the [directory](../../guides/multi-agent.md#directory-and-discovery) whose card matches a search.
+
+#### card() -> AgentCard / publish_card() -> bool
+
+The card of the agent, and its publication in the directory.
 
 #### get_conversation_state(conversation_id: str) -> Optional[Dict[str, Any]]
 
@@ -111,8 +188,11 @@ ChatAgent(
     display_callback: Optional[Callable[[str, str], None]] = None,
     on_message_sent: Optional[Callable[[str, str], None]] = None,
     on_message_received: Optional[Callable[[str, str], None]] = None,
+    on_stream_chunk: Optional[Callable[[str, str], None]] = None,
     verbose: bool = False,
-    verify_security: bool = False
+    thread: Optional[str] = None,
+    verify_security: bool = False,
+    **kwargs  # other arguments of spade.agent.Agent, e.g. port
 )
 ```
 
@@ -122,7 +202,13 @@ ChatAgent(
 - `display_callback` - Custom response display function
 - `on_message_sent` - Callback after sending message
 - `on_message_received` - Callback after receiving response
+- `on_stream_chunk` - Callback with each piece of a [streamed](../../guides/streaming.md) answer (by default it is printed)
 - `verbose` - Enable detailed logging
+- `thread` - The conversation of the session (by default a new one): all the messages
+  of the session belong to it, so the target agent remembers the whole session
+
+When the target agent asks a question ([interrupts and tool approvals](../../guides/human-in-the-loop.md#interrupts)),
+`pending_question` is set and the next message of the user is sent as the answer.
 
 ### Methods
 
@@ -142,7 +228,20 @@ Send message asynchronously.
 await chat_agent.send_message_async("Hello!")
 ```
 
-#### wait_for_response(timeout: float = 10.0) -> bool
+#### ask(message: str, timeout: Optional[float] = 120.0) -> Optional[str]
+
+Send a message and return the answer (or the question of the target agent), or
+`None` if it did not arrive in time.
+
+```python
+answer = await chat_agent.ask("What is the capital of France?")
+```
+
+#### new_conversation(thread: Optional[str] = None) -> str
+
+Start a new conversation with the target agent.
+
+#### wait_for_response(timeout: float = 120.0) -> bool
 
 Wait for response from target agent.
 
@@ -180,7 +279,9 @@ await chat_agent.stop()
 
 ## CoordinatorAgent
 
-Specialized agent for orchestrating multiple SPADE subagents through a single LLM-driven coordinator.
+An `LLMAgent` whose LLM delegates the parts of a task to its subagents and
+combines their answers. See the [Coordinator Agent guide](../../guides/coordinator-agent.md)
+and the [Multi-agent API](multiagent.md#coordinator).
 
 ### Constructor
 
@@ -188,55 +289,40 @@ Specialized agent for orchestrating multiple SPADE subagents through a single LL
 CoordinatorAgent(
     jid: str,
     password: str,
-    subagent_ids: List[str],
-    coordination_session: str = "main_coordination",
-    provider: LLMProvider,
+    subagent_ids: Optional[List[str]] = None,
+    coordination_session: Optional[str] = None,  # deprecated and ignored
     routing_function: Optional[RoutingFunction] = None,
-    **kwargs
+    subagent_response_timeout: Optional[float] = 120.0,
+    discover_subagents: bool = False,
+    **kwargs  # arguments of LLMAgent (provider, system_prompt...)
 )
 ```
 
 **Parameters (in addition to `LLMAgent`):**
 
-- `subagent_ids` — JIDs of the subagents managed by the coordinator (required).
-- `coordination_session` — Thread identifier shared by all internal exchanges.
-- `_response_timeout` *(attribute)* — Maximum time (seconds) the coordinator waits for a subagent reply (default `30.0`).
+- `subagent_ids` - JIDs of the subagents (required unless `discover_subagents=True`)
+- `subagent_response_timeout` - Seconds to wait for the answer of a subagent (`None` waits forever)
+- `discover_subagents` - The agents of the directory of agents are subagents too
 
 ### Coordination Tools
 
-Two tools are registered automatically during `setup()`:
-
 | Tool | Purpose |
 |------|---------|
-| `send_to_agent(agent_id: str, command: str) -> str` | Sends a command to a registered subagent and waits for the reply within the coordination timeout. |
-| `list_subagents() -> str` | Returns the current list of subagents and their last known status. |
-
-### Behaviour
-
-- All messages from or to managed subagents are forced into the shared `coordination_session`, giving the LLM full visibility of the organizational state.
-- Custom routing ensures intermediate messages stay inside the organization, while termination markers (`<TASK_COMPLETE>`, `<END>`, `<DONE>`) trigger delivery to the original requester.
-- Subagent status is tracked automatically (`unknown`, `sent_command`, `responded`, `timeout`), allowing the LLM to plan next steps.
+| `send_to_agent(agent_id, message)` | Send a task to one subagent and wait for its answer |
+| `send_to_agents_parallel(tasks)` | Send tasks to several subagents at once and wait for all the answers |
+| `list_subagents()` | The subagents, what they do and their status (`idle`, `working`, `timeout`) |
+| `complete_task()` | Optional: the answer of the coordinator goes to the user anyway |
 
 ### Example
 
 ```python
-from spade_llm.agent import CoordinatorAgent
-from spade_llm.providers import LLMProvider
-
-subagents = [
-    "traffic-analyzer@xmpp.local",
-    "notification-service@xmpp.local",
-]
+from spade_llm import CoordinatorAgent
 
 coordinator = CoordinatorAgent(
-    jid="city-coordinator@xmpp.local",
-    password="secret",
-    subagent_ids=subagents,
-    provider=LLMProvider(
-        model="gpt-5-nano",
-        api_key="sk-...",
-    ),
-    coordination_session="city_ops"
+    "coordinator@localhost",
+    "secret",
+    provider=provider,
+    subagent_ids=["researcher@localhost", "writer@localhost"],
 )
 await coordinator.start()
 ```
@@ -252,7 +338,7 @@ await agent.start()  # Initialize and connect
 ### Stopping Agents
 
 ```python
-await agent.stop()  # Cleanup and disconnect
+await agent.stop()  # Cleanup and disconnect (also closes the agent's MCP connections)
 ```
 
 ### Running with SPADE

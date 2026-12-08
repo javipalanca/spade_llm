@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from ..utils.env_loader import get_memory_path
 from .backends.base import MemoryBackend, MemoryEntry
 from .backends.sqlite import SQLiteMemoryBackend
 
@@ -36,26 +37,27 @@ class AgentBaseMemory:
         Args:
             agent_id: The JID of the agent owning this memory
             backend: Optional custom memory backend. If None, uses SQLite backend.
-            memory_path: Optional custom memory storage path. If None, uses
-                        default path "spade_llm/data/agent_memory".
+            memory_path: Optional custom memory storage directory, or ``":memory:"`` for a
+                        database kept in RAM (lost when the process ends). If None, uses
+                        ``SPADE_LLM_MEMORY_PATH`` or the default path "spade_llm/data/agent_memory".
         """
         self.agent_id = agent_id
 
         if backend is None:
             # Default to SQLite backend
-            if memory_path is None:
-                # Use default path relative to current working directory
-                base_dir = Path("spade_llm/data/agent_memory")
+            if memory_path == ":memory:":
+                backend = SQLiteMemoryBackend(":memory:")
             else:
-                base_dir = Path(memory_path)
+                if memory_path is None:
+                    base_dir = get_memory_path()  # creates the directory
+                else:
+                    base_dir = Path(memory_path)
+                    base_dir.mkdir(parents=True, exist_ok=True)
 
-            # Ensure directory exists
-            base_dir.mkdir(parents=True, exist_ok=True)
-
-            # Create filename from agent_id (sanitize for filesystem)
-            safe_agent_id = agent_id.replace("@", "_").replace("/", "_")
-            db_path = base_dir / f"{safe_agent_id}_base_memory.db"
-            backend = SQLiteMemoryBackend(str(db_path))
+                # Create filename from agent_id (sanitize for filesystem)
+                safe_agent_id = agent_id.replace("@", "_").replace("/", "_")
+                db_path = base_dir / f"{safe_agent_id}_base_memory.db"
+                backend = SQLiteMemoryBackend(str(db_path))
 
         self.backend = backend
         self._initialized = False
@@ -305,14 +307,15 @@ class AgentBaseMemory:
         # This is a compatibility method for non-async contexts
         import asyncio
 
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            # If we're in an async context, we can't use run_until_complete
-            # Return a simple format instead
-            summary = "My memories:\n"
-            for memory in memories:
-                summary += f"- {memory.content}\n"
-            return summary.strip()
-        else:
-            # If we're not in an async context, we can use run_until_complete
-            return loop.run_until_complete(self.format_for_context(memories))
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            # Not in an async context: run the async formatter in a new event loop
+            return asyncio.run(self.format_for_context(memories))
+
+        # In an async context we cannot wait for a coroutine here:
+        # return a simple format instead
+        summary = "My memories:\n"
+        for memory in memories:
+            summary += f"- {memory.content}\n"
+        return summary.strip()

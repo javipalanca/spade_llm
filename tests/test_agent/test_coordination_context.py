@@ -1,11 +1,19 @@
-"""Tests for CoordinationContextManager class."""
+"""Tests for CoordinationContextManager class (deprecated, still working)."""
 
 from unittest.mock import Mock
 
+import pytest
 from spade.message import Message
 
 from spade_llm.agent.coordinator_agent import CoordinationContextManager
 from spade_llm.context._types import create_user_message
+
+pytestmark = pytest.mark.filterwarnings("ignore:CoordinationContextManager is deprecated:DeprecationWarning")
+
+
+def test_it_is_deprecated(coordination_session_id, subagent_ids):
+    with pytest.warns(DeprecationWarning):
+        CoordinationContextManager(coordination_session=coordination_session_id, subagent_ids=set(subagent_ids))
 
 
 class TestCoordinationContextManagerInitialization:

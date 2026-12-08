@@ -133,6 +133,29 @@ agent = LLMAgent(
 - **Multiple Options**: Provide several markers for different termination scenarios
 - **Consistent Format**: Use consistent marker syntax across your system
 
+## Concurrent Conversations
+
+An `LLMAgent` processes **different conversations at the same time**: each incoming
+message is handled in its own task, so a slow LLM call (or a slow tool) in one
+conversation does not delay the answers of the others. Messages of the **same**
+conversation (same XMPP `thread`) are still processed one at a time, in the order they
+arrived, so the history of a conversation is always consistent.
+
+```python
+agent = LLMAgent(
+    jid="assistant@example.com",
+    password="password",
+    provider=provider,
+    concurrent_conversations=True,  # default; False processes one message after another
+)
+```
+
+When the agent stops, the messages still being processed are cancelled.
+
+!!! note
+    `CoordinatorAgent` always processes one message at a time: its coordination tools
+    read the subagents' replies from the agent's mailbox during the LLM turn.
+
 ## Context Management
 
 SPADE_LLM provides **context management** to control conversation memory and optimize performance. See the **[Context Management Guide](context-management.md)** for detailed information.
@@ -189,10 +212,11 @@ def on_conversation_end(conversation_id: str, reason: str):
     """Called when conversation terminates."""
     print(f"Conversation {conversation_id} ended: {reason}")
 
-    # Possible reasons:
+    # Possible reasons (ConversationState):
+    # - "completed": a termination marker was found
     # - "max_interactions_reached"
-    # - "termination_marker_found"
-    # - "manual_termination"
+    # - "error", "timeout"
+    # - "handed_off": transferred to another agent (see the Multi-agent guide)
 
     # Custom cleanup logic
     save_conversation_log(conversation_id)
