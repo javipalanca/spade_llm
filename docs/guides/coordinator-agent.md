@@ -1,129 +1,134 @@
 # Coordinator Agent
 
-SPADE\_LLM provides the `CoordinatorAgent` class to orchestrate multiple SPADE entities from a single LLM-driven agent while maintaining a consolidated view of organizational activity.
+A `CoordinatorAgent` is an `LLMAgent` whose LLM splits a task among a team of
+subagents: it sends them the parts, one after another or at the same time, and
+combines their answers into the answer for the user.
 
-## Overview
+```python
+from spade_llm import ChatAgent, CoordinatorAgent, LLMAgent
 
-The coordinator:
-
-- **Centralizes context** for all subagents through a shared coordination session.
-- **Controls routing** so internal replies return to the coordinator and external results reach the original requester.
-- **Adds coordination tools** that allow the LLM to send sequential commands and inspect subagent status.
-- **Tracks execution** with timeouts and termination markers (`<TASK_COMPLETE>`, `<END>`, `<DONE>`).
-
-## Architecture
-
-```mermaid
-flowchart TB
-    Coordinator["CoordinatorAgent"]
-    CCM["CoordinationContextManager"]
-    Routing["Custom routing logic"]
-    Tools["Coordination tools"]
-    SubAgents["Subagents (LLM or SPADE)"]
-    Requesters["External requesters or other coordinators"]
-    SendTool["send_to_agent"]
-    ListTool["list_subagents"]
-
-    Coordinator --> CCM
-    Coordinator --> Routing
-    Coordinator --> Tools
-    CCM -->|Shared context| SubAgents
-    Tools --> SendTool
-    Tools --> ListTool
-    Routing --> SubAgents
-    Routing --> Requesters
+researcher = LLMAgent("researcher@localhost", "pwd", provider=provider,
+                      system_prompt="Give the key facts about the topic you are asked.")
+writer = LLMAgent("writer@localhost", "pwd", provider=provider,
+                  system_prompt="Write a short note with the facts you are given.")
+coordinator = CoordinatorAgent(
+    "coordinator@localhost", "pwd", provider=provider,
+    subagent_ids=["researcher@localhost", "writer@localhost"],
+)
 ```
 
-- **CoordinationContextManager** forces every message involving subagents to use the same thread, giving the LLM full visibility of the organizational state.
-- **Custom routing** keeps intermediate messages inside the organization and returns the final outcome to the requester.
-- **Coordination tools** expose actions that the LLM can trigger (send commands, check registry) without leaving the conversation loop.
-- **Status tracking** maintains the latest response state for each subagent so the LLM can decide the next action.
+See [12_coordinator.py](https://github.com/javipalanca/spade_llm/blob/main/examples/12_coordinator.py)
+for a complete program.
 
-### Shared Coordination Session
-
-```mermaid
-flowchart LR
-    Requester((Requester))
-    Coordinator["CoordinatorAgent"]
-    Session[["Coordination session<br/>(shared context)"]]
-    SubA["Subagent A"]
-    SubB["Subagent B"]
-    OtherCoord["Other coordinator"]
-
-    Requester -->|Task request| Coordinator
-    Coordinator -->|Log command| Session
-    Session -->|Context state| Coordinator
-    Coordinator -->|Instruction| SubA
-    SubA -->|Response| Session
-    Coordinator -->|Follow-up| SubB
-    SubB -->|Response| Session
-    Coordinator -->|Final summary| Requester
-    Coordinator -->|Inter-organization message| OtherCoord
-    Session -->|Shared state| OtherCoord
-```
-
-This view highlights how every exchange is recorded in the shared session so the coordinator and any collaborating coordinators can access the complete organizational context.
-
-## Coordination Flow
+## How it works
 
 ```mermaid
 sequenceDiagram
-    participant R as Requester
-    participant Coord as CoordinatorAgent
-    participant SubA as Subagent A
-    participant SubB as Subagent B
-
-    R->>Coord: Task request (XMPP)
-    Coord->>Coord: Append to coordination session
-    Coord->>SubA: send_to_agent(command)
-    SubA->>Coord: Response
-    Coord->>Coord: Update context & status
-    Coord->>SubB: send_to_agent(follow-up)
-    SubB->>Coord: Response
-    Coord->>R: Final summary (routing with markers)
+    participant U as User
+    participant C as Coordinator (LLM)
+    participant R as researcher
+    participant W as writer
+    U->>C: Write a note about XMPP
+    C->>R: send_to_agent: key facts about XMPP
+    R-->>C: open standard, federated, presence...
+    C->>W: send_to_agent: write a note with these facts...
+    W-->>C: Team, our agents talk over XMPP...
+    C->>U: Here is the note: ...
 ```
 
-- Messages between the coordinator and subagents share the same `coordination_session` thread.
-- Each response is logged in the shared context before the next instruction is issued.
-- When a termination marker appears, the routing function forwards the final message to the original requester.
+The LLM of the coordinator has these tools:
 
-## Built-in Tools
+| Tool | What it does |
+|---|---|
+| `send_to_agent(agent_id, message)` | Sends a task to one subagent and waits for its answer. For sequential work: the result is needed before going on. |
+| `send_to_agents_parallel(tasks)` | Sends tasks (`[{"agent_id", "message"}, ...]`) to several subagents at once and waits for all the answers, in the order of the tasks. |
+| `list_subagents()` | The subagents, what they do (from their [cards](multi-agent.md#directory-and-discovery), if they have one) and their status: `idle`, `working` or `timeout`. |
+| `complete_task()` | Optional: the coordination is finished. The answer of the coordinator goes to the user anyway. |
 
-| Tool | Description | Notes |
-|------|-------------|-------|
-| `send_to_agent` | Sends a command to a registered subagent and waits for the reply within the coordination timeout. | Updates the shared context so subsequent steps can reuse the result. |
-| `list_subagents` | Lists the registered subagents and their last known status. | Useful for planning the next action or diagnosing timeouts. |
+The answer of the coordinator goes to whoever sent the task (or where
+`routing_function` says).
 
-Both tools are registered automatically during `setup()` and are available to the LLM without extra configuration.
+### One coordination per conversation
 
-## Setup Example
+Each conversation of the coordinator is a coordination of its own:
+
+- The tasks of a conversation for the same subagent share a thread
+  (`<conversation>:<subagent>`), so the subagent keeps the context of what it was
+  asked in that conversation, and nothing of the other conversations.
+- Several users can be served at the same time (`concurrent_conversations`), and
+  the tasks sent in parallel run at the same time (`parallel_tool_calls`).
+- The answers of the subagents are received without polling (see
+  [Agent as a tool](multi-agent.md#how-the-answers-are-received)). An answer that
+  does not arrive in `subagent_response_timeout` seconds (120 by default) is an
+  error for the LLM, which decides what to do.
+
+The subagents only see the messages the coordinator sends them, so the prompt of
+the coordinator asks its LLM to include in each task all the information the
+subagent needs.
+
+### Subagents
+
+A subagent can be any agent that answers in the thread of the message: an
+`LLMAgent`, a `RetrievalAgent`, another `CoordinatorAgent` (a hierarchy of
+teams), or a SPADE agent that answers with `msg.make_reply()`:
 
 ```python
-from spade_llm.agent import CoordinatorAgent
-from spade_llm.providers import LLMProvider
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour
 
-subagents = [
-    "traffic-analyzer@xmpp.local",
-    "notification-service@xmpp.local",
-    "logistics-planner@xmpp.local",
-]
+class Calculator(Agent):
+    class Answer(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if msg:
+                reply = msg.make_reply()
+                reply.body = str(eval_expression(msg.body))
+                await self.send(reply)
 
-coordinator = CoordinatorAgent(
-    jid="city-coordinator@xmpp.local",
-    password="secret",
-    subagent_ids=subagents,
-    provider=LLMProvider(
-        model="gpt-5-nano",
-        api_key="sk-...",
-    ),
-    coordination_session="valencia_city_ops"
-)
-await coordinator.start()
+    async def setup(self):
+        self.add_behaviour(self.Answer())
 ```
 
-### Best Practices
+With `discover_subagents=True` the agents of the
+[directory of agents](multi-agent.md#directory-and-discovery) are subagents too,
+and `subagent_ids` can be empty:
 
-- **Provide self-contained commands**: Subagents only see their individual thread, so include all necessary context in each instruction.
-- **Monitor timeouts**: `send_to_agent` returns an error when the configured timeout is reached; update `_response_timeout` if longer operations are expected.
-- **Combine with guardrails/HITL**: The coordinator inherits all safety mechanisms from `LLMAgent`; use them to supervise sensitive exchanges.
-- **Persist organizational state**: Pair the coordinator with interaction or base memories when long-running collaborations are required.
+```python
+coordinator = CoordinatorAgent("coordinator@localhost", "pwd", provider=provider, discover_subagents=True)
+```
+
+## Parameters
+
+Besides those of `LLMAgent`:
+
+| Parameter | Default | Description |
+|---|---|---|
+| `subagent_ids` | — | The JIDs of the subagents (required unless `discover_subagents=True`). |
+| `subagent_response_timeout` | `120.0` | Seconds to wait for the answer of a subagent (`None` waits forever). |
+| `discover_subagents` | `False` | The agents of the directory are subagents too. |
+| `routing_function` | `None` | Where the answers of the coordinator go (by default, to whoever sent the task). |
+| `system_prompt` | A prompt for coordination | It lists the subagents and explains when to work sequentially or in parallel. |
+
+From code, `await coordinator.delegate(agent_id, message, conversation_id=None)`
+sends a task to a subagent and returns its answer (`None` if it did not arrive
+in time), and `await coordinator.subagents()` returns the subagents with their cards.
+
+## Upgrading from the previous coordinator
+
+The previous coordinator put the messages of all its subagents in one shared
+conversation (`coordination_session`) and read their answers from its mailbox
+while its LLM was working, so it could only process one message at a time.
+
+- `coordination_session` is ignored (with a `DeprecationWarning`): each
+  conversation is a coordination of its own.
+- `CoordinationContextManager` is deprecated: the coordinator uses a plain
+  `ContextManager`.
+- `complete_task` is optional: the answer goes to the user without it, so a
+  prompt that asks for it still works.
+- The coordinator no longer forces `concurrent_conversations=False` and
+  `parallel_tool_calls=False`.
+
+## See also
+
+- [Multi-agent patterns](multi-agent.md): agents as tools, handoffs, swarms, directory
+- [Multi-agent API](../reference/api/multiagent.md)

@@ -284,7 +284,6 @@ async def main(args):
         jid=coordinator_jid,
         password="coord_pass",
         subagent_ids=[tuner_jid, validator_jid],
-        coordination_session="tuner_session",
         provider=provider,
         system_prompt=coordinator_system_prompt,
         tools=[_create_save_settings_tool(results_path)],

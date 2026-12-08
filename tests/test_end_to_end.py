@@ -121,3 +121,95 @@ def test_chat_with_memory_streaming_and_approval(tmp_path):
     assert len(result["chunks"]) > 3
     assert result["answers"][-1] == "Done: a.txt deleted"
     assert result["llm_calls"] == 4
+
+
+def test_multi_agent_patterns(tmp_path):
+    result = run_program(
+        tmp_path,
+        """
+        import json
+        from spade_llm import (
+            AgentTool, ChatAgent, CoordinatorAgent, HandoffTool, LLMAgent, ScriptedProvider, discovery_tools,
+            tool_call,
+        )
+
+        def translate(messages, tools):
+            return "EN: " + [m["content"] for m in messages if m["role"] == "user"][-1]
+
+        def billing_answer(messages, tools):
+            said = [m["content"] for m in messages if m["role"] == "user"]
+            return f"billing knows: {' | '.join(said)}"
+
+        async def main():
+            translator = LLMAgent(
+                "translator@localhost", "pwd", provider=ScriptedProvider([], default=translate), port=CLIENT_PORT,
+                description="Translates Spanish to English", skills=["translation"], directory=True,
+            )
+            assistant = LLMAgent(
+                "assistant@localhost", "pwd", port=CLIENT_PORT, tools=[AgentTool("translator@localhost")],
+                provider=ScriptedProvider([tool_call("ask_translator", message="hola"), "Done"]),
+            )
+            coordinator = CoordinatorAgent(
+                "coordinator@localhost", "pwd", port=CLIENT_PORT, discover_subagents=True,
+                provider=ScriptedProvider([
+                    tool_call("send_to_agents_parallel", tasks=[
+                        {"agent_id": "translator@localhost", "message": "uno"},
+                        {"agent_id": "translator@localhost", "message": "dos"},
+                    ]),
+                    lambda messages, tools: messages[-1]["content"],
+                ]),
+            )
+            finder = LLMAgent(
+                "finder@localhost", "pwd", port=CLIENT_PORT, tools=discovery_tools(timeout=30),
+                provider=ScriptedProvider([
+                    tool_call("find_agents", skill="translation"),
+                    tool_call("ask_agent", agent="translator@localhost", message="adios"),
+                    lambda messages, tools: messages[-1]["content"],
+                ]),
+            )
+            billing = LLMAgent("billing@localhost", "pwd", port=CLIENT_PORT, provider=ScriptedProvider([], default=billing_answer))
+            triage = LLMAgent(
+                "triage@localhost", "pwd", port=CLIENT_PORT, tools=[HandoffTool("billing@localhost")],
+                provider=ScriptedProvider(["Hi", tool_call("transfer_to_billing", note="refund")]),
+            )
+            agents = [translator, assistant, coordinator, finder, billing, triage]
+            for agent in agents:
+                await agent.start(timeout=60)
+            chats = {}
+            for name in ("assistant", "coordinator", "finder", "triage"):
+                chats[name] = ChatAgent(f"user-{name}@localhost", "pwd", target_agent_jid=f"{name}@localhost", port=CLIENT_PORT, display_callback=lambda *a: None)
+                await chats[name].start(timeout=60)
+
+            result = {
+                "assistant": await chats["assistant"].ask("Translate hola", timeout=60),
+                "direct": await assistant.ask_agent("translator@localhost", "buenos dias", timeout=60),
+                "coordinator": await chats["coordinator"].ask("Translate uno and dos", timeout=60),
+                "finder": await chats["finder"].ask("Translate adios", timeout=60),
+                "cards": [card.jid for card in await assistant.find_agents()],
+                "handoff": [
+                    await chats["triage"].ask("hello", timeout=60),
+                    await chats["triage"].ask("I want a refund", timeout=60),
+                    await chats["triage"].ask("thanks", timeout=60),
+                ],
+                "target": str(chats["triage"].target_agent_jid),
+            }
+            print("RESULT " + json.dumps(result))
+            for agent in list(chats.values()) + agents:
+                await agent.stop()
+        """,
+    )
+
+    assert result["assistant"] == "Done"
+    assert result["direct"] == "EN: buenos dias"
+    assert (
+        result["coordinator"]
+        == "Response from translator@localhost: EN: uno\n\nResponse from translator@localhost: EN: dos"
+    )
+    assert result["finder"] == "EN: adios"
+    assert result["cards"] == ["translator@localhost"]
+    assert result["handoff"] == [
+        "Hi",
+        "billing knows: hello | I want a refund",
+        "billing knows: hello | I want a refund | thanks",
+    ]
+    assert result["target"] == "billing@localhost"

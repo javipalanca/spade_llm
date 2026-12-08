@@ -34,6 +34,9 @@ LLMAgent(
     on_interrupt: Optional[Callable[[PendingInterrupt], None]] = None,
     stream: bool = False,
     stream_interval: float = 0.2,
+    description: Optional[str] = None,
+    skills: Optional[List[str]] = None,
+    directory: bool = False,
     verify_security: bool = False,
     **kwargs  # other arguments of spade.agent.Agent, e.g. port
 )
@@ -64,6 +67,9 @@ LLMAgent(
 - `on_interrupt` - Callback called when a conversation is paused by an interrupt
 - `stream` - Send the text of the answers while it is generated; see [Streaming](../../guides/streaming.md)
 - `stream_interval` - Seconds of text in each stream message
+- `description` - What the agent does, in its [card](../../guides/multi-agent.md#directory-and-discovery)
+- `skills` - Keywords of what the agent can do, in its card
+- `directory` - Publish the card in the [directory of agents](../../guides/multi-agent.md#directory-and-discovery) when the agent starts, and remove it when it stops
 - `verify_security` - Enable SSL verification
 - `**kwargs` - Other arguments of `spade.agent.Agent` (e.g. `port`)
 
@@ -110,6 +116,23 @@ The questions waiting for an answer.
 #### forget_conversation(conversation_id: str)
 
 Remove a conversation from memory (it stays in the conversation store).
+
+#### ask_agent(to: str, body: str, timeout: Optional[float] = 120.0, thread: Optional[str] = None) -> Optional[str]
+
+Send a message to another agent and wait for its answer (`None` if it does not
+arrive in time); see [Agent as a tool](../../guides/multi-agent.md#agent-as-a-tool).
+
+```python
+answer = await agent.ask_agent("translator@localhost", "Hola, mundo")
+```
+
+#### find_agents(query: Optional[str] = None, skill: Optional[str] = None) -> List[AgentCard]
+
+The agents of the [directory](../../guides/multi-agent.md#directory-and-discovery) whose card matches a search.
+
+#### card() -> AgentCard / publish_card() -> bool
+
+The card of the agent, and its publication in the directory.
 
 #### get_conversation_state(conversation_id: str) -> Optional[Dict[str, Any]]
 
@@ -244,7 +267,9 @@ await chat_agent.stop()
 
 ## CoordinatorAgent
 
-Specialized agent for orchestrating multiple SPADE subagents through a single LLM-driven coordinator.
+An `LLMAgent` whose LLM delegates the parts of a task to its subagents and
+combines their answers. See the [Coordinator Agent guide](../../guides/coordinator-agent.md)
+and the [Multi-agent API](multiagent.md#coordinator).
 
 ### Constructor
 
@@ -252,55 +277,40 @@ Specialized agent for orchestrating multiple SPADE subagents through a single LL
 CoordinatorAgent(
     jid: str,
     password: str,
-    subagent_ids: List[str],
-    coordination_session: str = "main_coordination",
-    provider: LLMProvider,
+    subagent_ids: Optional[List[str]] = None,
+    coordination_session: Optional[str] = None,  # deprecated and ignored
     routing_function: Optional[RoutingFunction] = None,
-    **kwargs
+    subagent_response_timeout: Optional[float] = 120.0,
+    discover_subagents: bool = False,
+    **kwargs  # arguments of LLMAgent (provider, system_prompt...)
 )
 ```
 
 **Parameters (in addition to `LLMAgent`):**
 
-- `subagent_ids` — JIDs of the subagents managed by the coordinator (required).
-- `coordination_session` — Thread identifier shared by all internal exchanges.
-- `_response_timeout` *(attribute)* — Maximum time (seconds) the coordinator waits for a subagent reply (default `30.0`).
+- `subagent_ids` - JIDs of the subagents (required unless `discover_subagents=True`)
+- `subagent_response_timeout` - Seconds to wait for the answer of a subagent (`None` waits forever)
+- `discover_subagents` - The agents of the directory of agents are subagents too
 
 ### Coordination Tools
 
-Two tools are registered automatically during `setup()`:
-
 | Tool | Purpose |
 |------|---------|
-| `send_to_agent(agent_id: str, command: str) -> str` | Sends a command to a registered subagent and waits for the reply within the coordination timeout. |
-| `list_subagents() -> str` | Returns the current list of subagents and their last known status. |
-
-### Behaviour
-
-- All messages from or to managed subagents are forced into the shared `coordination_session`, giving the LLM full visibility of the organizational state.
-- Custom routing ensures intermediate messages stay inside the organization, while termination markers (`<TASK_COMPLETE>`, `<END>`, `<DONE>`) trigger delivery to the original requester.
-- Subagent status is tracked automatically (`unknown`, `sent_command`, `responded`, `timeout`), allowing the LLM to plan next steps.
+| `send_to_agent(agent_id, message)` | Send a task to one subagent and wait for its answer |
+| `send_to_agents_parallel(tasks)` | Send tasks to several subagents at once and wait for all the answers |
+| `list_subagents()` | The subagents, what they do and their status (`idle`, `working`, `timeout`) |
+| `complete_task()` | Optional: the answer of the coordinator goes to the user anyway |
 
 ### Example
 
 ```python
-from spade_llm.agent import CoordinatorAgent
-from spade_llm.providers import LLMProvider
-
-subagents = [
-    "traffic-analyzer@xmpp.local",
-    "notification-service@xmpp.local",
-]
+from spade_llm import CoordinatorAgent
 
 coordinator = CoordinatorAgent(
-    jid="city-coordinator@xmpp.local",
-    password="secret",
-    subagent_ids=subagents,
-    provider=LLMProvider(
-        model="gpt-5-nano",
-        api_key="sk-...",
-    ),
-    coordination_session="city_ops"
+    "coordinator@localhost",
+    "secret",
+    provider=provider,
+    subagent_ids=["researcher@localhost", "writer@localhost"],
 )
 await coordinator.start()
 ```

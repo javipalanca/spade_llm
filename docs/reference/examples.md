@@ -35,6 +35,10 @@ Each example says which LLM it uses when it starts. `SPADE_LLM_MODEL` and
 | `08_multi_agent.py` | A pipeline of LLM agents with `reply_to` |
 | `09_observability.py` | Tokens, cost and one OpenTelemetry trace across agents |
 | `10_distributed.py` | Agents in different processes or machines |
+| `11_agent_as_tool.py` | Agents as tools of an LLM (`AgentTool`), asked at the same time |
+| `12_coordinator.py` | A `CoordinatorAgent` that splits a task between its subagents |
+| `13_handoff_swarm.py` | Handoffs and swarms: agents pass the conversation to each other |
+| `14_directory.py` | Agent cards in PubSub and discovery of agents |
 
 For example, `02_tools.py`:
 

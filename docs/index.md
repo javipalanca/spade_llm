@@ -53,7 +53,7 @@ keywords: SPADE-LLM, multi-agent systems, large language models, OpenAI, GPT, Ol
     "Human-in-the-Loop",
     "RAG System",
     "Structured Outputs",
-    "Coordinator Agents"
+    "Multi-Agent Patterns"
   ]
 }
 </script>
@@ -123,8 +123,8 @@ keywords: SPADE-LLM, multi-agent systems, large language models, OpenAI, GPT, Ol
 
   <div class="feature-card">
     <div class="feature-icon">🧩</div>
-    <h3>Coordinator Agents</h3>
-    <p>LLM-driven coordinators orchestrate SPADE subagents with shared context, sequential planning, and inter-organization routing.</p>
+    <h3>Multi-Agent Patterns</h3>
+    <p>Agents as tools, coordinators that split tasks among subagents, handoffs and swarms, and agent discovery through XMPP PubSub.</p>
   </div>
 
   <div class="feature-card">
@@ -239,6 +239,6 @@ if __name__ == "__main__":
 ## Examples
 
 The [examples directory](https://github.com/javipalanca/spade_llm/tree/main/examples) has a
-[step-by-step series](reference/examples.md) (`01_hello.py` ... `10_distributed.py`) that runs
+[step-by-step series](reference/examples.md) (`01_hello.py` ... `14_directory.py`) that runs
 without an LLM or an XMPP server, and bigger showcases with real LLMs and services.
 

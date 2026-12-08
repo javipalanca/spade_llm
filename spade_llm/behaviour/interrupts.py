@@ -7,6 +7,7 @@ from spade.message import Message
 from spade.template import BaseTemplate
 
 from ..interrupts import Interrupt, PendingInterrupt, new_interrupt_id
+from ..multiagent.handoff import HANDOFF_REPLY_TO, get_handoff_metadata
 from ..tracing import inject_trace_context
 from .conversations import ConversationManager
 
@@ -132,7 +133,8 @@ class InterruptManager:
             tool_call_id=interrupted.tool_call_id,
             tool_name=interrupted.tool_name,
             question=interrupt.question,
-            to=interrupt.to or self.interrupt_to or str(msg.sender),
+            # A conversation received by handoff asks its user, not the agent that transferred it
+            to=interrupt.to or self.interrupt_to or get_handoff_metadata(msg, HANDOFF_REPLY_TO) or str(msg.sender),
             kind=interrupt.kind,
             context=interrupt.context,
             origin=message_summary(msg),

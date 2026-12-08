@@ -11,6 +11,7 @@ from spade.agent import Agent
 from spade.behaviour import CyclicBehaviour
 from spade.message import Message
 
+from ..multiagent.handoff import HANDOFF_FROM, get_handoff_metadata
 from ..tracing import inject_trace_context
 
 logger = logging.getLogger("spade_llm.agent.chat")
@@ -32,6 +33,8 @@ class ChatAgent(Agent):
       (``message_type="llm_stream"``)
     - Answer the questions of interrupts and tool approvals: when the target agent
       asks something, the next message of the user is the answer
+    - Follow handoffs: when the target agent transfers the conversation to another
+      agent, the answer comes from that agent, which is the target from then on
 
     Example:
         ```python
@@ -228,6 +231,12 @@ class ChatAgent(Agent):
             return
 
         sender = str(msg.sender)
+        if get_handoff_metadata(msg, HANDOFF_FROM) and msg.thread == self.thread:
+            # The conversation was transferred: its new agent answers from now on
+            new_target = sender.split("/", 1)[0]
+            if new_target != str(self.target_agent_jid).split("/", 1)[0]:
+                logger.info(f"Conversation {self.thread} transferred to {new_target}")
+                self.target_agent_jid = new_target
         if message_type == "interrupt":
             # A question of the target agent: the next message of the user answers it
             self.pending_question = (sender, msg.thread)

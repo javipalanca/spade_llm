@@ -6,6 +6,7 @@ Complete API documentation for SPADE_LLM components.
 
 - **[Agent](api/agent.md)** - LLMAgent and ChatAgent classes
 - **[Behaviour](api/behaviour.md)** - LLMBehaviour implementation
+- **[Multi-Agent](api/multiagent.md)** - Agents as tools, handoffs, agent cards and the directory, coordinator
 - **[Providers](api/providers.md)** - LLM provider interfaces
 - **[Tools](api/tools.md)** - Tool system: `@tool`, `ToolContext` and `LLMTool`
 - **[Hooks](api/hooks.md)** - Callbacks around messages, LLM calls and tool calls

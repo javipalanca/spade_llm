@@ -43,6 +43,10 @@ differ from the scripted ones (and from one run to the next).
 | [08_multi_agent.py](08_multi_agent.py) | A pipeline of LLM agents with `reply_to` |
 | [09_observability.py](09_observability.py) | Tokens and cost per agent, and one OpenTelemetry trace across agents |
 | [10_distributed.py](10_distributed.py) | Agents in different processes or machines, through an XMPP server |
+| [11_agent_as_tool.py](11_agent_as_tool.py) | Agents as tools of an LLM (`AgentTool`), asked at the same time; `ask_agent()` from code |
+| [12_coordinator.py](12_coordinator.py) | A `CoordinatorAgent` that splits a task between a researcher and a writer |
+| [13_handoff_swarm.py](13_handoff_swarm.py) | Handoffs (`HandoffTool`): agents pass the conversation to each other, and the user follows it |
+| [14_directory.py](14_directory.py) | Agent cards in PubSub (`directory=True`), `find_agents()` and the discovery tools |
 
 The examples need the ports 5222 and 5269 free: stop `spade run` (or any other
 XMPP server) before running them.

@@ -108,7 +108,15 @@ class ConversationState:
     TIMEOUT = "timeout"
     MAX_INTERACTIONS_REACHED = "max_interactions_reached"
     INTERRUPTED = "interrupted"  # waiting for the answer to an interrupt
+    HANDED_OFF = "handed_off"  # transferred to another agent (handoff)
 ```
+
+### Requests to other agents
+
+`await behaviour.ask_agent(to, body, conversation_id=None, timeout=120.0)` sends
+a message to another agent and returns its answer, received without polling
+(see [Agent as a tool](../../guides/multi-agent.md#agent-as-a-tool)). The
+requests waiting for an answer are in `behaviour.requests`.
 
 ### Example
 

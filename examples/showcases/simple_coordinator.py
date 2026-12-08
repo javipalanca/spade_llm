@@ -136,7 +136,6 @@ async def main(args):
             f"reporter@{xmpp_server}",
             f"saver@{xmpp_server}",
         ],
-        coordination_session="calc_session",
         provider=provider,
         verify_security=False,
     )

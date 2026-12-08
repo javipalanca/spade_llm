@@ -15,6 +15,8 @@ from ..guardrails import GuardrailResult, InputGuardrail, OutputGuardrail
 from ..interrupts import PendingInterrupt
 from ..mcp import MCPServerConfig, MCPToolAdapter, get_all_mcp_tools
 from ..memory import AgentInteractionMemory, AgentMemoryTool
+from ..multiagent.directory import AgentCard, AgentDirectory
+from ..multiagent.requests import DEFAULT_REQUEST_TIMEOUT
 from ..persistence import ConversationStore
 from ..providers.base_provider import BaseLLMProvider
 from ..routing import RoutingFunction
@@ -36,6 +38,8 @@ class LLMAgent(Agent):
     - MCP server support
     - Conditional routing based on LLM responses
     - Input and output guardrails for content filtering
+    - Requests to other agents (:meth:`ask_agent`) and an agent card in the
+      directory of agents (``directory=True``)
     """
 
     # The settings of the agent are kept by its behaviour (one copy of each)
@@ -87,6 +91,9 @@ class LLMAgent(Agent):
         on_interrupt: Optional[Callable[[PendingInterrupt], None]] = None,
         stream: bool = False,
         stream_interval: float = 0.2,
+        description: Optional[str] = None,
+        skills: Optional[List[str]] = None,
+        directory: bool = False,
         verify_security: bool = False,
         **kwargs,
     ):
@@ -140,6 +147,12 @@ class LLMAgent(Agent):
             stream: Send the text of the answers while the LLM generates them (messages with
                 ``message_type="llm_stream"``; :class:`ChatAgent` shows them as they arrive).
             stream_interval: Seconds between stream messages.
+            description: What the agent does (in its card, for the agents that look for it).
+            skills: Keywords of what the agent can do (in its card).
+            directory: Publish the card of the agent in the directory of agents (the
+                PubSub service ``pubsub.<domain>`` of the XMPP server) when it starts, and
+                remove it when it stops. For another service, set
+                ``agent.directory = AgentDirectory(agent, service=...)`` before starting it.
             verify_security: Whether to verify security certificates
             **kwargs: Other arguments of ``spade.agent.Agent`` (e.g. ``port``).
         """
@@ -153,6 +166,12 @@ class LLMAgent(Agent):
             self.context = ContextManager(system_prompt=system_prompt, context_management=context_management)
         self.context_management = context_management
         self.mcp_servers = mcp_servers or []
+        self.description = description or ""
+        self.skills: List[str] = list(skills or [])
+        self._directory_option = directory
+        #: The directory of agents (created when it is first used)
+        self.directory: Optional[AgentDirectory] = None
+        self._card_published = False
 
         # The tools of the agent (HumanInTheLoopTools are bound to it), shared with the behaviour
         self.tools: List[LLMTool] = []
@@ -247,8 +266,76 @@ class LLMAgent(Agent):
         template.set_metadata("message_type", "llm")
         self.add_behaviour(self.llm_behaviour, template | InterruptAnswerTemplate(self.llm_behaviour))
 
+        if self._directory_option:
+            await self.publish_card()
+
+    def card(self) -> AgentCard:
+        """The card of the agent: its JID, description, skills and tools."""
+        return AgentCard(
+            jid=str(self.jid.bare),
+            description=self.description,
+            skills=list(self.skills),
+            tools=[{"name": tool.name, "description": tool.description} for tool in self.tools],
+        )
+
+    async def publish_card(self) -> bool:
+        """
+        Publish (or update) the card of the agent in the directory of agents.
+
+        Returns:
+            Whether it was published (an error, e.g. a server without PubSub, is logged).
+        """
+        if self.directory is None:
+            self.directory = AgentDirectory(self)
+        try:
+            self._card_published = await self.directory.publish(self.card())
+        except Exception as e:
+            logger.warning(f"The card of {self.jid.bare} could not be published: {e}")
+            self._card_published = False
+        return self._card_published
+
+    async def find_agents(self, query: Optional[str] = None, skill: Optional[str] = None) -> List[AgentCard]:
+        """
+        The agents of the directory that match a search (see :meth:`AgentCard.matches`).
+
+        Args:
+            query: Words that must all appear in the card of the agent.
+            skill: A skill the agent must have.
+        """
+        if self.directory is None:
+            self.directory = AgentDirectory(self)
+        return await self.directory.find(query, skill)
+
+    async def ask_agent(
+        self,
+        to: str,
+        body: str,
+        timeout: Optional[float] = DEFAULT_REQUEST_TIMEOUT,
+        thread: Optional[str] = None,
+    ) -> Optional[str]:
+        """
+        Send a message to another agent and wait for its answer.
+
+        Args:
+            to: The JID of the agent.
+            body: The text of the request.
+            timeout: Seconds to wait for the answer (``None`` waits forever).
+            thread: The thread of the request: the requests in the same thread are one
+                conversation for the other agent. By default, a new one.
+
+        Returns:
+            The text of the answer, or ``None`` if it did not arrive in time.
+        """
+        return await self.llm_behaviour.ask_agent(to, body, timeout=timeout, thread=thread)
+
     async def stop(self, timeout: float = 5.0) -> None:
-        """Stop the agent and close its connections to MCP servers."""
+        """Stop the agent, remove its card and close its connections to MCP servers."""
+        if self._card_published and self.directory is not None and self.is_alive():
+            try:
+                await self.directory.remove()
+            except Exception as e:
+                logger.warning(f"The card of {self.jid.bare} could not be removed: {e}")
+            self._card_published = False
         await super().stop(timeout)
         await self._close_mcp_sessions()
         if self.conversation_store is not None:

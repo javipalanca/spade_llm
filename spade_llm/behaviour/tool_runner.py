@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 from ..context import ContextManager
 from ..hooks import CallbackContext, run_after_hooks, run_before_hooks
 from ..interrupts import Interrupt, is_approval
+from ..multiagent.handoff import ConversationHandedOff, Handoff, ToolHandedOff
 from ..structured_output import ReadyForStructuredOutputTool
 from ..tools import LLMTool
 from ..tools.function_tool import ToolContext
@@ -88,6 +89,8 @@ class ToolRunner:
         Raises:
             ConversationInterrupted: If a tool interrupted the conversation (the results
                 of the other calls are in the context already).
+            ConversationHandedOff: If a tool transferred the conversation to another agent
+                (the results of all the calls are in the context already).
         """
         conversation_id = ctx.conversation_id
         # The ready signal for structured output is always processed last
@@ -99,11 +102,24 @@ class ToolRunner:
         regular_calls = [tc for tc in tool_calls if tc is not ready_call]
 
         interrupted = []
+        handoff: Optional[Handoff] = None
         for tool_name, tool_id, result in await self.run(regular_calls, tools, iteration, ctx):
             if isinstance(result, ToolInterrupted):
                 interrupted.append((tool_name, tool_id, result.interrupt))
-            else:
-                self.context.add_tool_result(tool_name, result, tool_id, conversation_id)
+                continue
+            if isinstance(result, ToolHandedOff):
+                if handoff is None:
+                    handoff = result.handoff
+                    result = f"Conversation transferred to {handoff.to}."
+                else:
+                    result = {"error": f"The conversation was already transferred to {handoff.to}."}
+            self.context.add_tool_result(tool_name, result, tool_id, conversation_id)
+        if handoff is not None:
+            for tool_name, tool_id, _ in interrupted:
+                self.context.add_tool_result(
+                    tool_name, {"error": f"The conversation was transferred to {handoff.to}."}, tool_id, conversation_id
+                )
+            raise ConversationHandedOff(handoff)
         if interrupted:
             raise ConversationInterrupted(*interrupted[0])
 
@@ -148,8 +164,9 @@ class ToolRunner:
 
         Returns:
             (tool name, tool call id, result) for each call, in the order of ``tool_calls``.
-            A failing or unknown tool gives ``{"error": ...}`` as its result, and an
-            interrupted one a :class:`ToolInterrupted`.
+            A failing or unknown tool gives ``{"error": ...}`` as its result, an
+            interrupted one a :class:`ToolInterrupted`, and one that transferred the
+            conversation a :class:`~spade_llm.multiagent.handoff.ToolHandedOff`.
         """
         if self.parallel and len(tool_calls) > 1:
             return list(await asyncio.gather(*(self.run_one(tc, tools, iteration, ctx) for tc in tool_calls)))
@@ -195,6 +212,9 @@ class ToolRunner:
                 except Interrupt as interrupt:
                     logger.info(f"Tool {tool_name} interrupted the conversation: {interrupt.question}")
                     return tool_name, tool_id, ToolInterrupted(interrupt)
+                except Handoff as handoff:
+                    logger.info(f"Tool {tool_name} transferred the conversation to {handoff.to}")
+                    return tool_name, tool_id, ToolHandedOff(handoff)
                 except Exception as e:
                     error_msg = f"Error executing tool {tool_name}: {str(e)}"
                     logger.error(error_msg)

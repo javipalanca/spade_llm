@@ -20,6 +20,27 @@ from ..guardrails import (
 )
 from ..hooks import CallbackContext, run_after_hooks, run_before_hooks
 from ..interrupts import PendingInterrupt
+from ..multiagent.handoff import (
+    HANDOFF_FROM,
+    HANDOFF_HISTORY,
+    HANDOFF_NOTE,
+    HANDOFF_REPLY_TO,
+    ConversationHandedOff,
+    Handoff,
+    decode_history,
+    encode_history,
+    get_handoff_metadata,
+    visible_history,
+)
+from ..multiagent.requests import (
+    DEFAULT_REQUEST_TIMEOUT,
+    ReplyReceiver,
+    ReplyTemplate,
+    RequestTracker,
+    bare_jid,
+    request_thread,
+    send_request,
+)
 from ..persistence import ConversationStore
 from ..providers.base_provider import BaseLLMProvider
 from ..routing import RoutingFunction, RoutingResponse
@@ -75,6 +96,8 @@ class LLMBehaviour(CyclicBehaviour):
     - ``tool_runner`` (:class:`~spade_llm.behaviour.tool_runner.ToolRunner`): the tool calls
     - ``interrupts`` (:class:`~spade_llm.behaviour.interrupts.InterruptManager`): the
       conversations waiting for an answer
+    - ``requests`` (:class:`~spade_llm.multiagent.RequestTracker`): the requests to
+      other agents waiting for their replies (see :meth:`ask_agent`)
     """
 
     provider = Delegated("model")
@@ -205,6 +228,10 @@ class LLMBehaviour(CyclicBehaviour):
             self.conversations, send=self._send, interrupt_to=interrupt_to, on_interrupt=on_interrupt
         )
 
+        # The requests to other agents waiting for their replies
+        self.requests = RequestTracker()
+        self._reply_receiver: Optional[ReplyReceiver] = None
+
         # One task per incoming message (with concurrent_conversations)
         self._pending_tasks: Set[asyncio.Task] = set()
 
@@ -238,6 +265,8 @@ class LLMBehaviour(CyclicBehaviour):
         msg = await self.receive(timeout=10)
         if not msg:
             return
+        if self.requests.is_reply(msg):
+            return  # The reply to a request of this behaviour: the ReplyReceiver has it
 
         logger.debug("LLMBehaviour received message: %s", msg)
         pending = self.interrupts.answered_by(msg)
@@ -261,6 +290,11 @@ class LLMBehaviour(CyclicBehaviour):
         while self._pending_tasks:
             await asyncio.gather(*list(self._pending_tasks), return_exceptions=True)
 
+    async def on_start(self) -> None:
+        """Start receiving the replies to the requests of this behaviour to other agents."""
+        self._reply_receiver = ReplyReceiver(self.requests)
+        self.agent.add_behaviour(self._reply_receiver, ReplyTemplate(self.requests))
+
     async def on_end(self) -> None:
         """Cancel the messages still being processed when the behaviour ends."""
         tasks = list(self._pending_tasks)
@@ -268,6 +302,9 @@ class LLMBehaviour(CyclicBehaviour):
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        receiver, self._reply_receiver = self._reply_receiver, None
+        if receiver is not None and self.agent is not None and self.agent.has_behaviour(receiver):
+            self.agent.remove_behaviour(receiver)
 
     async def _handle_message(self, msg: Message, conversation_id: str) -> None:
         """
@@ -329,7 +366,22 @@ class LLMBehaviour(CyclicBehaviour):
     async def _reply(self, msg: Message, body: str) -> None:
         reply = msg.make_reply()
         reply.body = body
-        await self.send(reply)
+        await self.send(self._address_reply(reply, msg))
+
+    @staticmethod
+    def _address_reply(reply: Message, msg: Message) -> Message:
+        """
+        A reply made with ``msg.make_reply()``, without the metadata of a handoff.
+
+        If ``msg`` was transferred by another agent (handoff), the reply goes to the
+        user of the conversation, not to that agent.
+        """
+        for key in (HANDOFF_REPLY_TO, HANDOFF_HISTORY, HANDOFF_NOTE):
+            reply.metadata.pop(key, None)
+        user = get_handoff_metadata(msg, HANDOFF_REPLY_TO)
+        if user:
+            reply.to = user
+        return reply
 
     # ------------------------------------------------------------------
     # Processing a message
@@ -345,7 +397,7 @@ class LLMBehaviour(CyclicBehaviour):
             message=msg,
             guardrails=self.input_guardrails,
             on_trigger=self.on_guardrail_trigger,
-            send_reply=self.send,
+            send_reply=lambda reply: self._send(self._address_reply(reply, msg)),
         )
         if processed_content is None:
             # Message was blocked - the guardrail already sent a response
@@ -364,6 +416,13 @@ class LLMBehaviour(CyclicBehaviour):
     async def _accept_message(self, msg: Message, conversation_id: str) -> bool:
         """Whether the conversation can take one more message (if not, the sender is told why)."""
         conversation = self.conversations.start(conversation_id)
+        if get_handoff_metadata(msg, HANDOFF_REPLY_TO):
+            self._take_over(msg, conversation_id, conversation)
+
+        # A conversation transferred to another agent goes on there
+        if conversation["state"] == ConversationState.HANDED_OFF:
+            await self._forward(msg, conversation_id, conversation)
+            return False
 
         # A conversation waiting for the answer to an interrupt cannot continue yet
         if conversation["state"] == ConversationState.INTERRUPTED:
@@ -463,6 +522,9 @@ class LLMBehaviour(CyclicBehaviour):
         except ConversationInterrupted as interrupted:
             await self.interrupts.start(interrupted, msg, conversation_id)
             return
+        except ConversationHandedOff as handed_off:
+            await self._hand_off(handed_off.handoff, msg, conversation_id)
+            return
 
         if structured:
             logger.info(f"Received structured response: {type(structured).__name__}")
@@ -494,7 +556,7 @@ class LLMBehaviour(CyclicBehaviour):
         """Who receives the text of the answer while it is generated (``None``: not streamed)."""
         if not self.stream or self.output_guardrails or self.routing_function is not None or ctx.message is None:
             return None
-        return self.reply_to or str(ctx.message.sender)
+        return self._user_of(ctx.conversation_id, ctx.message)
 
     async def _tool_loop(self, ctx: CallbackContext, resume: bool) -> Tuple[Optional[str], Optional[Any]]:
         """
@@ -632,7 +694,7 @@ class LLMBehaviour(CyclicBehaviour):
 
     def _route(self, response: str, original_msg: Message, conversation_id: str) -> Route:
         """The recipients of an answer, the transformation of its text and its extra metadata."""
-        default: Route = ([self.reply_to or str(original_msg.sender)], None, {})
+        default: Route = ([self._user_of(conversation_id, original_msg)], None, {})
         if not self.routing_function:
             return default
         context = {"conversation_id": conversation_id, "state": self.conversations.states.get(conversation_id, {})}
@@ -661,6 +723,8 @@ class LLMBehaviour(CyclicBehaviour):
         """
         recipients, transform, metadata = self._route(response, original_msg, conversation_id)
         stream_id = self.model.end_stream(conversation_id)
+        # The answers of a conversation received by handoff say who transferred it
+        handoff_from = (self.conversations.states.get(conversation_id) or {}).get("handoff_from")
 
         for recipient in recipients:
             reply = Message(to=recipient)
@@ -671,6 +735,8 @@ class LLMBehaviour(CyclicBehaviour):
             if stream_id:
                 # The end of the text streamed for this answer
                 reply.set_metadata("stream_id", stream_id)
+            if handoff_from:
+                reply.set_metadata(HANDOFF_FROM, handoff_from)
             for key, value in metadata.items():
                 reply.set_metadata(key, value)
             # The receiver continues the trace of this conversation
@@ -682,6 +748,132 @@ class LLMBehaviour(CyclicBehaviour):
                 logger.info(f"Response sent successfully to {reply.to}")
             except Exception as e:
                 logger.error(f"Error sending response to {recipient}: {e}")
+
+    def _user_of(self, conversation_id: str, msg: Message) -> str:
+        """Who receives the answers of a conversation (without a routing function)."""
+        record = self.conversations.states.get(conversation_id) or {}
+        return record.get("reply_to") or self.reply_to or str(msg.sender)
+
+    # ------------------------------------------------------------------
+    # Other agents: requests and handoffs
+    # ------------------------------------------------------------------
+
+    async def ask_agent(
+        self,
+        to: str,
+        body: str,
+        conversation_id: Optional[str] = None,
+        timeout: Optional[float] = DEFAULT_REQUEST_TIMEOUT,
+        thread: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> Optional[str]:
+        """
+        Send a message to another agent and wait for its answer (without polling).
+
+        The answer is a message of that agent in the thread of the request (an
+        ``LLMAgent`` answers so). Several requests can wait at the same time.
+
+        Args:
+            to: The JID of the agent.
+            body: The text of the request.
+            conversation_id: The conversation that asks: its requests to the same agent
+                share a thread, so that agent keeps the context. ``None``: a new thread.
+            timeout: Seconds to wait for the answer (``None`` waits forever).
+            thread: The thread of the request (instead of the one of ``conversation_id``).
+            metadata: Extra metadata of the request.
+
+        Returns:
+            The text of the answer, or ``None`` if it did not arrive in time.
+        """
+        if self._reply_receiver is None:
+            raise RuntimeError("ask_agent() needs the behaviour to be running in an agent")
+        reply = await send_request(
+            self.requests,
+            self._send,
+            str(to),
+            body,
+            thread or request_thread(conversation_id, str(to)),
+            timeout,
+            metadata,
+        )
+        return None if reply is None else (reply.body or "")
+
+    def _own_jid(self) -> str:
+        return str(self.agent.jid.bare) if getattr(self, "agent", None) else ""
+
+    async def _hand_off(self, handoff: Handoff, msg: Message, conversation_id: str) -> None:
+        """
+        Transfer a conversation to another agent: it gets the history and the last
+        message, and answers the user. The conversation ends here (``HANDED_OFF``) and
+        its next messages are forwarded to that agent.
+        """
+        record = self.conversations.start(conversation_id)
+        user = record.get("reply_to") or self.reply_to or str(msg.sender)
+        history = visible_history(self.context.get_conversation_history(conversation_id))
+        # The last message of the user is sent as the body
+        for index in range(len(history) - 1, -1, -1):
+            if history[index]["role"] == "user":
+                del history[index]
+                break
+
+        transfer = Message(to=handoff.to, body=msg.body or "", thread=conversation_id)
+        transfer.set_metadata("message_type", "llm")
+        transfer.set_metadata(HANDOFF_FROM, self._own_jid())
+        transfer.set_metadata(HANDOFF_REPLY_TO, user)
+        transfer.set_metadata(HANDOFF_HISTORY, encode_history(history))
+        if handoff.note:
+            transfer.set_metadata(HANDOFF_NOTE, handoff.note)
+        inject_trace_context(transfer)
+        await self.send(transfer)
+
+        record["reply_to"] = user
+        record["handed_off_to"] = handoff.to
+        self.conversations.end(conversation_id, ConversationState.HANDED_OFF)
+        logger.info("Conversation %s transferred to %s", conversation_id, handoff.to)
+
+    def _take_over(self, msg: Message, conversation_id: str, conversation: Dict[str, Any]) -> None:
+        """
+        A message transferred by another agent: its answers go to the user. With the
+        history (a handoff, not a forwarded message), the conversation is this agent's now.
+        """
+        conversation["reply_to"] = get_handoff_metadata(msg, HANDOFF_REPLY_TO)
+        handoff_from = bare_jid(get_handoff_metadata(msg, HANDOFF_FROM))
+        if handoff_from:
+            conversation["handoff_from"] = handoff_from
+        history = decode_history(get_handoff_metadata(msg, HANDOFF_HISTORY))
+        if history is None:
+            return
+        self.context.import_conversation(conversation_id, {"messages": history})
+        note = get_handoff_metadata(msg, HANDOFF_NOTE)
+        if note:
+            self.context.add_message_dict(
+                create_system_message(
+                    f"The agent {handoff_from} transferred this conversation to you. Its note: {note}"
+                ),
+                conversation_id,
+            )
+        if conversation["state"] == ConversationState.HANDED_OFF:
+            conversation["state"] = ConversationState.ACTIVE
+            conversation.pop("handed_off_to", None)
+        logger.info("Conversation %s received from %s", conversation_id, handoff_from or "another agent")
+
+    async def _forward(self, msg: Message, conversation_id: str, conversation: Dict[str, Any]) -> None:
+        """Send a message of a conversation transferred to another agent to that agent."""
+        target = conversation.get("handed_off_to")
+        if not target:
+            return
+        if bare_jid(msg.sender) == bare_jid(target):
+            logger.warning(
+                "Message from %s in conversation %s, which was transferred to it: ignored", target, conversation_id
+            )
+            return
+        forward = Message(to=target, body=msg.body or "", thread=conversation_id)
+        forward.set_metadata("message_type", "llm")
+        forward.set_metadata(HANDOFF_FROM, self._own_jid())
+        forward.set_metadata(HANDOFF_REPLY_TO, get_handoff_metadata(msg, HANDOFF_REPLY_TO) or str(msg.sender))
+        inject_trace_context(forward)
+        await self.send(forward)
+        logger.info("Message of conversation %s forwarded to %s", conversation_id, target)
 
     # ------------------------------------------------------------------
     # Conversations

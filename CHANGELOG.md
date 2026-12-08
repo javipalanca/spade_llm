@@ -22,6 +22,14 @@
 - `ChatAgent.ask()`, `ChatAgent.new_conversation()`, `on_stream_chunk`, and answers to the questions of interrupts (the next message of the user answers them).
 - Numbered examples (`examples/01_hello.py` ... `10_distributed.py`) that run with an embedded XMPP server and a scripted LLM (or a real one with `--model` and `--base-url`, e.g. `--model ollama/llama3.2 --base-url http://localhost:11434`); the CI runs them. The previous examples are in `examples/showcases/`: they take the same `--model` and `--base-url` options (and `--embedding-model` the RAG ones), start their own XMPP server, and `examples/showcases/run.py` lists and launches them. In `.env`, `LLM_MODEL` and `EMBEDDING_MODEL` are now `SPADE_LLM_MODEL` and `SPADE_LLM_EMBEDDING_MODEL`, with `SPADE_LLM_BASE_URL`.
 - Guides for hooks, persistence, streaming, observability and testing.
+- **Agents as tools** (`AgentTool`): the LLM asks another agent and gets its answer as the result of the tool. Answers are received without polling (a `ReplyReceiver` behaviour and a `RequestTracker` match them by thread and sender), several agents can be asked at once, and the questions of one conversation to an agent share a thread so it keeps the context. `LLMAgent.ask_agent()` and `LLMBehaviour.ask_agent()` do the same from code. Late answers are recognised and dropped.
+- **Handoffs and swarms** (`HandoffTool`, `Handoff`): an agent transfers the conversation, with its history and a note, to another agent, which answers the user from then on. The first agent ends the conversation with the new state `handed_off` and forwards later messages; `ChatAgent` follows the handoff. Agents that can transfer to each other form a swarm.
+- **Directory of agents**: `LLMAgent(description=..., skills=..., directory=True)` publishes an `AgentCard` (description, skills, tools) in the PubSub service of the XMPP server and removes it when the agent stops. `find_agents(query, skill)`, `AgentDirectory`, and `discovery_tools()` (`find_agents` and `ask_agent` tools for the LLM). New dependency: `spade_pubsub>=0.4.0`.
+- Examples `11_agent_as_tool.py`, `12_coordinator.py`, `13_handoff_swarm.py` and `14_directory.py`, and the guide "Multi-Agent Patterns".
+
+### Changed
+
+- **`CoordinatorAgent` rewritten** on top of the requests between agents: each conversation of the coordinator is a coordination of its own (its tasks for a subagent share the thread `<conversation>:<subagent>`), the answers are received without polling, conversations and parallel tasks run concurrently, and the answer goes to whoever sent the task without needing `complete_task` (kept, now optional). `discover_subagents=True` uses the agents of the directory; `list_subagents` shows their descriptions. `coordination_session` is deprecated and ignored, and `CoordinationContextManager` is deprecated.
 
 ### Fixed
 
@@ -35,7 +43,6 @@
 - The memory tool stores interactions in the current conversation instead of the last one seen.
 - `asyncio.get_event_loop()` and `asyncio.iscoroutinefunction()` replaced (deprecated in Python 3.12/3.14); async callables with `__call__` are supported as tools and guardrails.
 - Message metadata is copied when a message is processed, so routing sees the original metadata.
-- `CoordinatorAgent` processes one message at a time (its coordination state is shared).
 - `ChatAgent` started a new conversation with every message (the messages had no thread), so the target agent did not remember the session. Now a session is one conversation (`thread`).
 - `ChatAgent` no longer polls: it waits for the messages to send and for the answers, and stops at once.
 - The human expert web interface sends the answer in the `<thread>` element, so persistent questions are matched.
