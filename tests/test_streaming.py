@@ -94,7 +94,7 @@ class TestBehaviourStreaming:
         ids = [a.get_metadata("stream_id") for a in answers]
         assert len(set(ids)) == 2
         assert [c.get_metadata("seq") for c in chunks_of(sent)] == ["0", "0"]
-        assert behaviour._stream_ids == {} and behaviour._stream_seqs == {}
+        assert behaviour.model.streams == {}
 
     @pytest.mark.asyncio
     async def test_chunks_go_to_reply_to(self):

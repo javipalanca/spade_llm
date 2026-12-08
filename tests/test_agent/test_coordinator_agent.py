@@ -804,3 +804,86 @@ class TestCoordinatorProcessesOneMessageAtATime:
         )
         assert agent.llm_behaviour.concurrent_conversations is False
         assert agent.llm_behaviour.parallel_tool_calls is False
+
+
+def _reply(sender: str, body: str, thread: str = "test_session") -> Message:
+    msg = Message(to="coordinator@localhost", sender=sender, body=body, thread=thread)
+    return msg
+
+
+async def _coordinator(provider, subagent_ids, **kwargs) -> CoordinatorAgent:
+    agent = CoordinatorAgent(
+        jid="coordinator@localhost",
+        password="password",
+        provider=provider,
+        subagent_ids=subagent_ids,
+        coordination_session="test_session",
+        **kwargs,
+    )
+    with patch.object(agent, "add_behaviour"):
+        await agent.setup()
+    agent.llm_behaviour.send = AsyncMock()
+    return agent
+
+
+def _tool(agent: CoordinatorAgent, name: str):
+    return next(t for t in agent.tools if t.name == name)
+
+
+class TestDelegationTools:
+    @pytest.mark.asyncio
+    async def test_parallel_tasks_wait_for_every_reply(self, mock_llm_provider, subagent_ids):
+        agent = await _coordinator(mock_llm_provider, subagent_ids)
+        replies = [
+            _reply("someone@localhost", "unrelated", thread="other"),
+            None,
+            _reply(subagent_ids[1], "two"),
+            _reply(subagent_ids[0], "one"),
+        ]
+        agent.llm_behaviour.receive = AsyncMock(side_effect=replies)
+
+        result = await _tool(agent, "send_to_agents_parallel").execute(
+            tasks=[{"agent_id": subagent_ids[0], "message": "a"}, {"agent_id": subagent_ids[1], "message": "b"}]
+        )
+
+        # In the order of the tasks
+        assert result == f"Response from {subagent_ids[0]}: one\n\nResponse from {subagent_ids[1]}: two"
+        assert [m.to for m in (c.args[0] for c in agent.llm_behaviour.send.call_args_list)] == subagent_ids[:2]
+        assert agent.agent_status[subagent_ids[0]] == agent.agent_status[subagent_ids[1]] == "idle"
+        # The unrelated message went to the context of its conversation
+        assert agent.context.get_conversation_history("other")[0]["content"] == "unrelated"
+
+    @pytest.mark.asyncio
+    async def test_parallel_tasks_with_unknown_agent(self, mock_llm_provider, subagent_ids):
+        agent = await _coordinator(mock_llm_provider, subagent_ids)
+
+        result = await _tool(agent, "send_to_agents_parallel").execute(
+            tasks=[{"agent_id": "nobody@localhost", "message": "a"}]
+        )
+
+        assert result == "Error: nobody@localhost are not registered subagents"
+        agent.llm_behaviour.send.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_subagents_that_do_not_reply_in_time(self, mock_llm_provider, subagent_ids):
+        agent = await _coordinator(mock_llm_provider, subagent_ids, subagent_response_timeout=0.01)
+        agent.llm_behaviour.receive = AsyncMock(return_value=None)
+
+        single = await _tool(agent, "send_to_agent").execute(agent_id=subagent_ids[0], message="a")
+        parallel = await _tool(agent, "send_to_agents_parallel").execute(
+            tasks=[{"agent_id": subagent_ids[1], "message": "b"}]
+        )
+
+        assert single == f"Error: {subagent_ids[0]} did not respond within 0.01 seconds"
+        assert parallel == f"Response from {subagent_ids[1]}: Error: did not respond within 0.01 seconds"
+        assert agent.agent_status[subagent_ids[0]] == agent.agent_status[subagent_ids[1]] == "timeout"
+
+    @pytest.mark.asyncio
+    async def test_complete_task_sends_the_answer_to_the_requester(self, mock_llm_provider, subagent_ids):
+        agent = await _coordinator(mock_llm_provider, subagent_ids)
+        routing = agent.routing_function
+        request = _reply("user@localhost", "do it", thread="t")
+
+        assert routing(request, "working on it", {}) == "user@localhost"
+        assert await _tool(agent, "complete_task").execute() == "Task completed."
+        assert routing(_reply(subagent_ids[0], "done"), "summary", {}) == "user@localhost"

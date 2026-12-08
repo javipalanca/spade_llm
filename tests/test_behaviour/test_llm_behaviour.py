@@ -27,7 +27,7 @@ class TestLLMBehaviourInitialization:
         assert behaviour.max_interactions_per_conversation is None
         assert behaviour.on_conversation_end is None
         assert behaviour.tools == []
-        assert isinstance(behaviour._active_conversations, dict)
+        assert isinstance(behaviour.conversations.states, dict)
         assert behaviour.max_tool_iterations == 20
         assert behaviour.concurrent_conversations is True
         assert behaviour.parallel_tool_calls is True
@@ -116,7 +116,7 @@ class TestLLMBehaviourMessageProcessing:
 
         # Should have created conversation state
         conv_id = mock_message.thread or f"{mock_message.sender}_{mock_message.to}"
-        assert conv_id in behaviour._active_conversations
+        assert conv_id in behaviour.conversations.states
 
         # Should have sent response
         behaviour.send.assert_called_once()
@@ -207,7 +207,7 @@ class TestLLMBehaviourConversationManagement:
         await behaviour.wait_pending()
 
         conv_id = mock_message.thread or f"{mock_message.sender}_{mock_message.to}"
-        conversation = behaviour._active_conversations[conv_id]
+        conversation = behaviour.conversations.states[conv_id]
 
         assert conversation["state"] == ConversationState.ACTIVE
         assert conversation["interaction_count"] == 1
@@ -229,7 +229,7 @@ class TestLLMBehaviourConversationManagement:
 
         # Should have terminated conversation
         conv_id = mock_message.thread or f"{mock_message.sender}_{mock_message.to}"
-        conversation = behaviour._active_conversations[conv_id]
+        conversation = behaviour.conversations.states[conv_id]
         assert conversation["state"] == ConversationState.COMPLETED
 
     @pytest.mark.asyncio
@@ -241,7 +241,7 @@ class TestLLMBehaviourConversationManagement:
 
         # Manually set conversation as completed
         conv_id = mock_message.thread or f"{mock_message.sender}_{mock_message.to}"
-        behaviour._active_conversations[conv_id] = {
+        behaviour.conversations.states[conv_id] = {
             "state": ConversationState.COMPLETED,
             "interaction_count": 1,
             "start_time": time.time(),
@@ -261,7 +261,7 @@ class TestLLMBehaviourConversationManagement:
 
         # Create a conversation
         conv_id = "test_conversation"
-        behaviour._active_conversations[conv_id] = {
+        behaviour.conversations.states[conv_id] = {
             "state": ConversationState.COMPLETED,
             "interaction_count": 5,
             "start_time": time.time() - 100,
@@ -272,7 +272,7 @@ class TestLLMBehaviourConversationManagement:
         result = behaviour.reset_conversation(conv_id)
 
         assert result is True
-        conversation = behaviour._active_conversations[conv_id]
+        conversation = behaviour.conversations.states[conv_id]
         assert conversation["state"] == ConversationState.ACTIVE
         assert conversation["interaction_count"] == 0
 
@@ -296,7 +296,7 @@ class TestLLMBehaviourConversationManagement:
             "start_time": time.time(),
             "last_activity": time.time(),
         }
-        behaviour._active_conversations[conv_id] = expected_state
+        behaviour.conversations.states[conv_id] = expected_state
 
         result = behaviour.get_conversation_state(conv_id)
 
@@ -495,7 +495,7 @@ class TestLLMBehaviourErrorHandling:
 
         # Conversation should be marked as error
         conv_id = mock_message.thread or f"{mock_message.sender}_{mock_message.to}"
-        conversation = behaviour._active_conversations[conv_id]
+        conversation = behaviour.conversations.states[conv_id]
         assert conversation["state"] == ConversationState.ERROR
 
     @pytest.mark.asyncio
@@ -580,7 +580,7 @@ class TestLLMBehaviourEdgeCases:
         await behaviour.wait_pending()
 
         # Should create conversation ID from sender_receiver_uuid format
-        assert any(key.startswith("sender_receiver_") for key in behaviour._active_conversations)
+        assert any(key.startswith("sender_receiver_") for key in behaviour.conversations.states)
 
     @pytest.mark.asyncio
     async def test_message_with_empty_body(self, mock_llm_provider):
@@ -646,5 +646,35 @@ class TestLLMBehaviourEdgeCases:
         assert behaviour.send.call_count == 5
 
         # Conversation should have correct interaction count
-        conversation = behaviour._active_conversations["rapid_test"]
+        conversation = behaviour.conversations.states["rapid_test"]
         assert conversation["interaction_count"] == 5
+
+
+class TestComponentSettings:
+    """The settings kept by the components can be read and changed on the behaviour."""
+
+    def test_settings_are_kept_by_the_components(self, mock_llm_provider):
+        behaviour = LLMBehaviour(
+            llm_provider=mock_llm_provider, parallel_tool_calls=False, max_conversations=3, interrupt_to="h@x"
+        )
+        assert behaviour.model.provider is mock_llm_provider
+        assert behaviour.tool_runner.parallel is False
+        assert behaviour.conversations.max_conversations == 3
+        assert behaviour.interrupts.interrupt_to == "h@x"
+
+        other = MockLLMProvider()
+        behaviour.provider = other
+        behaviour.parallel_tool_calls = True
+        behaviour.stream_interval = 1.5
+        assert behaviour.model.provider is other
+        assert behaviour.tool_runner.parallel is True
+        assert behaviour.model.stream_interval == 1.5
+        assert isinstance(LLMBehaviour.provider, object)  # the class attribute itself
+
+    def test_new_hooks_are_used_by_every_component(self, mock_llm_provider):
+        behaviour = LLMBehaviour(llm_provider=mock_llm_provider)
+        hooks = [object()]
+        behaviour.hooks = hooks
+        assert behaviour.hooks is hooks
+        assert behaviour.model.hooks is hooks
+        assert behaviour.tool_runner.hooks is hooks

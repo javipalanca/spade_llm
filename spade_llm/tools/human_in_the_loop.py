@@ -6,7 +6,6 @@ from typing import Optional
 
 from spade.agent import Agent
 
-from ..behaviour.human_interaction import HumanInteractionBehaviour
 from .llm_tool import LLMTool
 
 logger = logging.getLogger("spade_llm.tools.human_in_the_loop")
@@ -120,6 +119,9 @@ class HumanInTheLoopTool(LLMTool):
             return "Error: This tool is not properly configured. No agent assigned."
 
         logger.info(f"Asking human expert: {question[:100]}...")
+
+        # Imported here: spade_llm.behaviour imports the tools (a circular import)
+        from ..behaviour.human_interaction import HumanInteractionBehaviour
 
         interaction = HumanInteractionBehaviour(
             human_jid=self.human_jid,
