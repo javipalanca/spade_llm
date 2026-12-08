@@ -17,7 +17,7 @@ AgentInteractionMemory(
 
 **Parameters:**
 - `agent_id` (str): Unique identifier for the agent
-- `memory_path` (str, optional): Custom memory storage directory path
+- `memory_path` (str, optional): Custom memory storage directory path (default: `SPADE_LLM_MEMORY_PATH`, or `spade_llm/data/agent_memory`)
 
 **Example:**
 
@@ -169,7 +169,7 @@ AgentBaseMemory(
 
 **Parameters:**
 - `agent_id` (str): Unique identifier for the agent
-- `memory_path` (str, optional): Directory of the SQLite database (default: `spade_llm/data/agent_memory`). The file is `<agent_id>_base_memory.db`
+- `memory_path` (str, optional): Directory of the SQLite database (default: `SPADE_LLM_MEMORY_PATH`, or `spade_llm/data/agent_memory`). The file is `<agent_id>_base_memory.db`. `":memory:"` keeps the database in RAM (lost when the process ends)
 - `backend` (MemoryBackend, optional): Custom memory backend implementation (`memory_path` is then ignored)
 
 **Example:**
@@ -187,11 +187,9 @@ memory = AgentBaseMemory(
 )
 
 # In-memory storage (temporary)
-from spade_llm.memory.backends import SQLiteMemoryBackend
-
 memory = AgentBaseMemory(
     agent_id="agent@example.com",
-    backend=SQLiteMemoryBackend(":memory:")
+    memory_path=":memory:"
 )
 ```
 
@@ -533,8 +531,9 @@ CREATE INDEX idx_agent_content ON agent_memories(agent_id, content);
 - `interaction_memory: Union[bool, Tuple[bool, str]] = False`
 - `agent_base_memory: Union[bool, Tuple[bool, str]] = False`
 
-`True` uses the default directory `spade_llm/data/agent_memory` (relative to the working
-directory); `(True, "/custom/path")` uses another one.
+`True` uses the directory of the `SPADE_LLM_MEMORY_PATH` environment variable, or else
+`spade_llm/data/agent_memory` (relative to the working directory); `(True, "/custom/path")`
+uses another one. `agent_base_memory=(True, ":memory:")` keeps the base memory in RAM.
 
 ```python
 from spade_llm import LLMAgent

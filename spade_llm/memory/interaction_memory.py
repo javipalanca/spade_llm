@@ -8,6 +8,7 @@ from typing import Dict, List, Optional
 
 from ..tools import LLMTool
 from ..utils.conversation_utils import get_current_conversation_id
+from ..utils.env_loader import get_memory_path
 
 logger = logging.getLogger("spade_llm.memory.interaction")
 
@@ -27,16 +28,12 @@ class AgentInteractionMemory:
         Args:
             agent_id: The JID of the agent owning this memory
             memory_path: Optional custom memory storage path. If None, uses
-                        default path "spade_llm/data/agent_memory".
+                        ``SPADE_LLM_MEMORY_PATH`` or the default path "spade_llm/data/agent_memory".
         """
         self.agent_id = agent_id
 
         # Set up storage directory and file path
-        if memory_path is None:
-            # Use default path
-            base_dir = Path("spade_llm/data/agent_memory")
-        else:
-            base_dir = Path(memory_path)
+        base_dir = get_memory_path() if memory_path is None else Path(memory_path)
 
         # Create directory if it doesn't exist
         base_dir.mkdir(parents=True, exist_ok=True)
