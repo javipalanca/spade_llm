@@ -56,6 +56,7 @@
 - Default timeouts: `ChatAgent` waits 120 s for a response (was 10 s); stdio MCP `read_timeout_seconds` is 60 s (was 5 s).
 - CI tests Python 3.11 to 3.14 on Linux, macOS and Windows, plus MCP 1.x.
 - Tool results that are not strings are sent to the LLM as JSON (they were sent with `str()`).
+- The "Custom Tools" tutorial now builds tools with `@tool` (type hints, docstrings, Pydantic validation and `ToolContext`); `LLMTool` is shown as the low-level option.
 
 ## [0.3.0] - 2026-03-31
 
