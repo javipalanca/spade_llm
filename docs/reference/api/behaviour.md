@@ -173,7 +173,10 @@ behaviour.forget_conversation("user1_session")      # remove it from memory
 ```
 
 When a conversation ends (termination marker, limit, timeout or error) its state changes
-and `on_conversation_end(conversation_id, reason)` is called.
+and `on_conversation_end(conversation_id, reason)` is called. After a termination marker or
+the limit of interactions, the next messages of the conversation are ignored (until
+`reset_conversation()`); after a timeout or an error, the next message goes on with the
+conversation.
 
 ## Advanced Usage
 
@@ -225,7 +228,8 @@ The behaviour handles various error conditions:
 - **Conversation Limits**: Max interaction limits
 
 Errors do not stop the behaviour: the sender receives a short error message, the
-conversation ends with the state `error` and the details are logged.
+conversation ends with the state `error` and the details are logged. The next message of the
+conversation goes on with it (the tool calls that did not finish get an error as result).
 
 ## RetrievalBehaviour
 

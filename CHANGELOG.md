@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- After an error or a timeout, a conversation ignored all its next messages without replying (e.g. `ChatAgent.ask()` waited until its timeout). Now the next message goes on with the conversation, and the tool calls that did not finish get an error as result, so the history stays valid for the LLM. A conversation ended by a termination marker or by its limit of interactions still ignores the next messages.
 - Messages were silently dropped: the deduplication used `Message.id`, which is `id(msg)` and is reused by Python once a message is freed. Removed from `LLMBehaviour` and `RetrievalBehaviour`.
 - Gemini thought signatures (#20): the assistant message with tool calls is kept as returned by the provider (`provider_specific_fields`, `thinking_blocks`), so multi-turn tool calling works with Gemini 2.5/3.
 - `Event loop is closed` warning at exit (#21), fixed in LiteLLM >= 1.81.
