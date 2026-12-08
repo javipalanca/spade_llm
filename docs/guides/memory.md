@@ -250,10 +250,12 @@ CREATE TABLE agent_memories (
     confidence REAL DEFAULT 1.0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     last_accessed TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    access_count INTEGER DEFAULT 0,
-    INDEX idx_agent_category (agent_id, category),
-    INDEX idx_content_search (content)
+    access_count INTEGER DEFAULT 0
 );
+
+CREATE INDEX idx_agent_category ON agent_memories(agent_id, category);
+CREATE INDEX idx_agent_recent ON agent_memories(agent_id, last_accessed DESC);
+CREATE INDEX idx_agent_content ON agent_memories(agent_id, content);
 ```
 
 **Storage Modes**:

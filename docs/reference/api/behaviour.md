@@ -18,12 +18,23 @@ LLMBehaviour(
     max_interactions_per_conversation: Optional[int] = None,
     on_conversation_end: Optional[Callable[[str, str], None]] = None,
     tools: Optional[List[LLMTool]] = None,
+    input_guardrails: Optional[List[InputGuardrail]] = None,
+    output_guardrails: Optional[List[OutputGuardrail]] = None,
+    on_guardrail_trigger: Optional[Callable[[GuardrailResult], None]] = None,
+    interaction_memory: Optional[AgentInteractionMemory] = None,
     output_schema: Optional[Type[BaseModel]] = None,
     soft_timeout: Optional[float] = None,
     hard_timeout: Optional[float] = None,
     max_tool_iterations: int = 20,
     concurrent_conversations: bool = True,
-    parallel_tool_calls: bool = True
+    parallel_tool_calls: bool = True,
+    hooks: Optional[List[AgentHooks]] = None,
+    conversation_store: Optional[ConversationStore] = None,
+    max_conversations: Optional[int] = None,
+    interrupt_to: Optional[str] = None,
+    on_interrupt: Optional[Callable[[PendingInterrupt], None]] = None,
+    stream: bool = False,
+    stream_interval: float = 0.2
 )
 ```
 
@@ -37,11 +48,14 @@ LLMBehaviour(
 - `max_interactions_per_conversation` - Interaction limit
 - `on_conversation_end` - End callback
 - `tools` - Available tools
+- `input_guardrails` / `output_guardrails` / `on_guardrail_trigger` - [Guardrails](../../guides/guardrails.md) (see `LLMAgent`)
+- `interaction_memory` - `AgentInteractionMemory` instance for agent-to-agent memory
 - `output_schema` - Optional Pydantic `BaseModel` class for [structured output](../../guides/structured-output.md)
 - `soft_timeout` / `hard_timeout` - Time limits for processing a message (see `LLMAgent`)
 - `max_tool_iterations` - LLM turns with tool calls per message before a final answer is forced
 - `concurrent_conversations` - Process each message in its own task (one at a time per conversation)
 - `parallel_tool_calls` - Run the tool calls of one LLM turn concurrently
+- `hooks`, `conversation_store`, `max_conversations`, `interrupt_to`, `on_interrupt`, `stream`, `stream_interval` - Same as in `LLMAgent`
 
 ### Methods
 

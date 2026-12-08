@@ -142,15 +142,16 @@ RAG in SPADE-LLM operates through **agent collaboration**:
 ### **Example**
 
 ```python
-tech_docs_agent = RetrievalAgent("tech_docs@localhost", retriever=tech_retriever)
-hr_docs_agent = RetrievalAgent("hr_docs@localhost", retriever=hr_retriever)
+tech_docs_agent = RetrievalAgent("tech_docs@localhost", "password", retriever=tech_retriever)
+hr_docs_agent = RetrievalAgent("hr_docs@localhost", "password", retriever=hr_retriever)
 
 assistant = LLMAgent(
     "assistant@localhost",
+    "password",
     provider=llm_provider,
     tools=[
-        RetrievalTool("tech_docs", "Technical documentation", "tech_docs@localhost"),
-        RetrievalTool("hr_docs", "HR policies", "hr_docs@localhost")
+        RetrievalTool("tech_docs@localhost", name="tech_docs", description="Technical documentation"),
+        RetrievalTool("hr_docs@localhost", name="hr_docs", description="HR policies"),
     ]
 )
 ```

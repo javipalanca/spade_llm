@@ -11,7 +11,8 @@ Manages conversation history and context for LLM interactions.
 ```python
 ContextManager(
     max_tokens: int = 4096,
-    system_prompt: Optional[str] = None
+    system_prompt: Optional[str] = None,
+    context_management: Optional[ContextManagement] = None
 )
 ```
 
@@ -19,6 +20,7 @@ ContextManager(
 
 - `max_tokens` - Maximum context size in tokens
 - `system_prompt` - System instructions for LLM
+- `context_management` - Strategy that selects the history sent to the LLM (see the strategies below)
 
 ### Methods
 

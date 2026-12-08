@@ -21,7 +21,8 @@ HumanInTheLoopTool(
     human_expert_jid: str,
     timeout: float = 300.0,
     name: str = "ask_human_expert",
-    description: Optional[str] = None
+    description: Optional[str] = None,
+    persistent: bool = False
 )
 ```
 
@@ -31,6 +32,7 @@ HumanInTheLoopTool(
 - **`timeout`** (`float`, optional): Maximum time to wait for response in seconds. Default: 300.0
 - **`name`** (`str`, optional): Name of the tool for LLM reference. Default: "ask_human_expert"
 - **`description`** (`str`, optional): Description of when to use this tool. Auto-generated if not provided.
+- **`persistent`** (`bool`, optional): Ask with an [interrupt](../../guides/human-in-the-loop.md#interrupts) instead of waiting: the conversation is paused (and survives a restart with a `conversation_store`) until the expert answers. Default: False
 
 **Example:**
 ```python

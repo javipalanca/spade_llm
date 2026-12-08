@@ -151,13 +151,13 @@ Create a retriever to query your indexed documents:
 ```python
 from spade_llm.rag import VectorStoreRetriever
 
-retriever = VectorStoreRetriever(
-    vector_store=vector_store,
-    search_type="similarity",  # or "mmr" for diverse results
-    k=5  # Return top 5 chunks
-)
+retriever = VectorStoreRetriever(vector_store=vector_store)
 
-results = await retriever.retrieve("How do I configure agents?")
+results = await retriever.retrieve(
+    "How do I configure agents?",
+    k=5,  # Return top 5 chunks
+    search_type="similarity",  # or "mmr" for diverse results
+)
 for doc in results:
     print(f"📄 {doc.metadata['source']}: {doc.content[:100]}...")
 ```
@@ -206,7 +206,7 @@ retrieval_tool = RetrievalTool(
     name="docs_search",
     description="Search technical documentation for code examples and explanations",
     retrieval_agent_jid="retrieval@localhost",
-    k=5
+    default_k=5
 )
 
 llm_agent = LLMAgent(

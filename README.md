@@ -243,22 +243,24 @@ agent = LLMAgent(
 ### RAG (Retrieval-Augmented Generation)
 
 ```python
-from spade_llm import RetrievalAgent, LLMProvider
-from spade_llm.rag import DirectoryLoader, RecursiveCharacterTextSplitter, ChromaVectorStore, VectorStoreRetriever
+from spade_llm import LLMProvider, RetrievalAgent
+from spade_llm.rag import Chroma, DirectoryLoader, RecursiveCharacterTextSplitter, VectorStoreRetriever
 
 # Load, split, and index documents
 loader = DirectoryLoader("./docs")
 splitter = RecursiveCharacterTextSplitter(chunk_size=500)
-docs = splitter.split_documents(loader.load())
-store = ChromaVectorStore(collection_name="my_docs")
+docs = splitter.split_documents(await loader.load())
+
+embeddings = LLMProvider(model="text-embedding-3-small", api_key="key")
+store = Chroma(collection_name="my_docs", embedding_fn=embeddings.get_embeddings)
+await store.initialize()
 await store.add_documents(docs)
 
-retriever = VectorStoreRetriever(vector_store=store)
+# An agent that answers queries with the most relevant chunks
 agent = RetrievalAgent(
     jid="rag@localhost",
     password="password",
-    provider=LLMProvider(model="gpt-5-nano", api_key="key"),
-    retriever=retriever,
+    retriever=VectorStoreRetriever(vector_store=store),
 )
 ```
 
