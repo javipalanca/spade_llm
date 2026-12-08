@@ -30,6 +30,8 @@
 - **SPADE agents as an MCP server**: `spade-llm mcp-serve` (stdio or Streamable HTTP) and `create_mcp_server()` make each agent a tool `ask_<agent>(message, conversation_id)` for Claude Desktop, IDEs and other MCP clients; `--directory` adds the tools `find_agents` and `ask_agent` for the agents of the directory. Works with mcp 1.x and 2.x.
 - **A2A bridge** with the official `a2a-sdk` (new extra `spade_llm[a2a]`): `A2AServer` and `spade-llm a2a-serve` serve a SPADE agent as an A2A agent (card from its directory card, one A2A context per conversation); `A2AAgentTool` uses a remote A2A agent as a tool; `A2AProxyAgent` brings a remote A2A agent into XMPP, with its card in the directory; `RemoteA2AAgent` is a small A2A client.
 - Examples `15_mcp_server.py` and `16_a2a.py`, and the guide "Protocols: MCP Server and A2A".
+- **Workflows** (`spade_llm.workflows`): fixed steps with a shared state. `FunctionStep` (Python functions), `AgentStep` (agents asked by XMPP, with prompt templates of the state and one thread per run and agent), `HumanStep` (questions and approvals that pause the run), `Sequential`, `Parallel`, `Loop` (`until`, `max_iterations`) and `Route`. The progress is saved after each step (in a `ConversationStore`), so `Workflow.resume()` goes on after a question, an error or a restart without repeating the steps done. `WorkflowAgent` serves a workflow as an agent: each message is a run, the output is the answer, its questions go by XMPP (answered from a `ChatAgent` or the human expert web interface), and the runs saved before a restart are resumed.
+- Example `17_workflow.py` and the guide "Workflows".
 
 ### Changed
 

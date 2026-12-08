@@ -54,6 +54,7 @@
 - **Multi-LLM Provider Support** - Integrate OpenAI models, Ollama local models, LM Studio and more via LiteLLM
 - **RAG System** - Retrieval-Augmented Generation with document loading, text splitting, and vector store retrieval (ChromaDB)
 - **Structured Outputs** - Type-safe LLM responses using Pydantic models; define the schema, get back structured data
+- **Workflows** - Fixed steps with a shared state (`Sequential`, `Parallel`, `Loop`, `Route`) of agents, Python functions and human approvals, saved after each step and resumed after a restart; a `WorkflowAgent` serves them as one more agent
 - **Multi-agent patterns** - Agents as tools of an LLM, coordinators that split a task among subagents, handoffs and swarms, and a directory of agent cards in XMPP PubSub to discover agents at run time
 - **Tools from Python functions** - `@tool` builds the schema from type hints and docstrings and validates the arguments; parallel and async execution, LangChain tools, MCP
 - **Hooks** - Callbacks before and after each message, LLM call and tool call: logging, caching, policies, budgets

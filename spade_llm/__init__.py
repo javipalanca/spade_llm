@@ -33,6 +33,17 @@ from .tools import FunctionTool, HumanInTheLoopTool, LangChainToolAdapter, LLMTo
 from .usage import Usage
 from .utils import load_env_vars
 from .version import __version__
+from .workflows import (
+    AgentStep,
+    FunctionStep,
+    HumanStep,
+    Loop,
+    Parallel,
+    Route,
+    Sequential,
+    Workflow,
+    WorkflowAgent,
+)
 
 __all__ = [
     "LLMBehaviour",
@@ -59,6 +70,15 @@ __all__ = [
     "AgentCard",
     "AgentDirectory",
     "discovery_tools",
+    "Workflow",
+    "WorkflowAgent",
+    "AgentStep",
+    "FunctionStep",
+    "HumanStep",
+    "Sequential",
+    "Parallel",
+    "Loop",
+    "Route",
     "LLMProvider",
     "ScriptedProvider",
     "tool_call",

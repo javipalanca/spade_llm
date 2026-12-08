@@ -15,6 +15,7 @@ Comprehensive guides for SPADE_LLM features and concepts.
 - **[Memory Architecture](memory-architecture.md)** - Detailed memory system architecture and diagrams
 - **[Multi-Agent Patterns](multi-agent.md)** - Agents as tools, handoffs and swarms, and the directory of agents
 - **[Coordinator Agent](coordinator-agent.md)** - An LLM that splits a task among its subagents
+- **[Workflows](workflows.md)** - Fixed steps (sequential, parallel, loops, routes) with a shared state, checkpoints and human approvals
 - **[Conversations](conversations.md)** - Conversation lifecycle and management
 - **[MCP](mcp.md)** - Model context protocol integration
 - **[Protocols](protocols.md)** - SPADE agents as an MCP server, and the A2A bridge (Agent2Agent protocol)

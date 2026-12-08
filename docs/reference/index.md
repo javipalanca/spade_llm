@@ -8,6 +8,7 @@ Complete API documentation for SPADE_LLM components.
 - **[Behaviour](api/behaviour.md)** - LLMBehaviour implementation
 - **[Multi-Agent](api/multiagent.md)** - Agents as tools, handoffs, agent cards and the directory, coordinator
 - **[Protocols](api/protocols.md)** - The gateway agent, SPADE agents as an MCP server, and the A2A bridge
+- **[Workflows](api/workflows.md)** - Workflows, their steps and the workflow agent
 - **[Providers](api/providers.md)** - LLM provider interfaces
 - **[Tools](api/tools.md)** - Tool system: `@tool`, `ToolContext` and `LLMTool`
 - **[Hooks](api/hooks.md)** - Callbacks around messages, LLM calls and tool calls

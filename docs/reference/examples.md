@@ -41,6 +41,7 @@ Each example says which LLM it uses when it starts. `SPADE_LLM_MODEL` and
 | `14_directory.py` | Agent cards in PubSub and discovery of agents |
 | `15_mcp_server.py` | SPADE agents as an MCP server (`spade-llm mcp-serve`) for Claude Desktop, IDEs and other MCP clients |
 | `16_a2a.py` | The A2A bridge: an agent served with A2A, remote A2A agents as tools and as proxies |
+| `17_workflow.py` | A workflow: a loop of writing and review, parallel translations, a human approval and a restart |
 
 For example, `02_tools.py`:
 
