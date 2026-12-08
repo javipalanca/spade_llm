@@ -61,6 +61,11 @@ otel = [
 redis = [
     "redis>=5.0.1",
 ]
+# The A2A bridge (spade_llm.protocols.a2a)
+a2a = [
+    "a2a-sdk[http-server]>=1.4.0",
+    "uvicorn>=0.30.0",
+]
 dev = [
     "pytest>=7.0.0",
     "pytest-asyncio>=0.21.0",
@@ -69,7 +74,7 @@ dev = [
     "coverage>=7.0.0",
     "opentelemetry-sdk>=1.27.0",
     "fakeredis>=2.20.0",
-    "spade_llm[chroma,langchain,docs,otel,redis]",
+    "spade_llm[a2a,chroma,langchain,docs,otel,redis]",
 ]
 docs = [
     "mkdocs>=1.5.0",

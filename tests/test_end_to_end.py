@@ -213,3 +213,77 @@ def test_multi_agent_patterns(tmp_path):
         "billing knows: hello | I want a refund | thanks",
     ]
     assert result["target"] == "billing@localhost"
+
+
+def test_protocols_mcp_and_a2a(tmp_path):
+    pytest.importorskip("a2a")
+    result = run_program(
+        tmp_path,
+        """
+        import json
+        import socket
+        from spade_llm import LLMAgent, ScriptedProvider, tool_call
+        from spade_llm.protocols import GatewayAgent, create_mcp_server
+        from spade_llm.protocols.a2a import A2AAgentTool, A2AProxyAgent, A2AServer, RemoteA2AAgent
+
+        def free_port():
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                return s.getsockname()[1]
+
+        def remember(messages, tools):
+            return "knows: " + " | ".join(m["content"] for m in messages if m["role"] == "user")
+
+        def text(result):
+            if isinstance(result, tuple):
+                result = result[0]
+            return "".join(block.text for block in getattr(result, "content", result))
+
+        async def main():
+            memory = LLMAgent(
+                "memory@localhost", "pwd", port=CLIENT_PORT, provider=ScriptedProvider([], default=remember),
+                description="Remembers what it is told", skills=["memory"], directory=True,
+            )
+            gateway = GatewayAgent("gateway@localhost", "pwd", port=CLIENT_PORT, timeout=60)
+            await memory.start(timeout=60)
+            await gateway.start(timeout=60)
+
+            mcp = create_mcp_server(gateway, ["memory@localhost"], directory=True)
+            server = A2AServer(gateway, "memory@localhost", port=free_port())
+            await server.start()
+            remote = RemoteA2AAgent(server.url)
+            tool = await A2AAgentTool.from_url(server.url)
+            proxy = A2AProxyAgent("proxy@localhost", "pwd", url=server.url, port=CLIENT_PORT, directory=True)
+            asker = LLMAgent(
+                "asker@localhost", "pwd", port=CLIENT_PORT, tools=[tool],
+                provider=ScriptedProvider([tool_call(tool.name, message="via tool"), lambda m, t: m[-1]["content"]]),
+            )
+            await proxy.start(timeout=60)
+            await asker.start(timeout=60)
+
+            result = {
+                "mcp": [
+                    text(await mcp.call_tool("ask_memory", {"message": "a", "conversation_id": "c1"})),
+                    text(await mcp.call_tool("ask_memory", {"message": "b", "conversation_id": "c1"})),
+                ],
+                "find": text(await mcp.call_tool("find_agents", {"skill": "memory"})),
+                "card": (await remote.get_card()).description,
+                "a2a": [await remote.send("x", "k"), await remote.send("y", "k")],
+                "tool": [tool.name, await gateway.ask("asker@localhost", "go")],
+                "proxy": [await gateway.ask("proxy@localhost", "p1", "t"), await gateway.ask("proxy@localhost", "p2", "t")],
+                "proxy_card": (await gateway.get_card("proxy@localhost")).metadata,
+            }
+            print("RESULT " + json.dumps(result))
+            await server.stop()
+            for agent in (asker, proxy, gateway, memory):
+                await agent.stop()
+        """,
+    )
+
+    assert result["mcp"] == ["knows: a", "knows: a | b"]
+    assert result["find"] == "memory@localhost (memory) - Remembers what it is told - skills: memory"
+    assert result["card"] == "Remembers what it is told"
+    assert result["a2a"] == ["knows: x", "knows: x | y"]
+    assert result["tool"] == ["ask_memory", "knows: via tool"]
+    assert result["proxy"] == ["knows: p1", "knows: p1 | p2"]
+    assert list(result["proxy_card"]) == ["a2a_url"]

@@ -26,6 +26,10 @@
 - **Handoffs and swarms** (`HandoffTool`, `Handoff`): an agent transfers the conversation, with its history and a note, to another agent, which answers the user from then on. The first agent ends the conversation with the new state `handed_off` and forwards later messages; `ChatAgent` follows the handoff. Agents that can transfer to each other form a swarm.
 - **Directory of agents**: `LLMAgent(description=..., skills=..., directory=True)` publishes an `AgentCard` (description, skills, tools) in the PubSub service of the XMPP server and removes it when the agent stops. `find_agents(query, skill)`, `AgentDirectory`, and `discovery_tools()` (`find_agents` and `ask_agent` tools for the LLM). New dependency: `spade_pubsub>=0.4.0`.
 - Examples `11_agent_as_tool.py`, `12_coordinator.py`, `13_handoff_swarm.py` and `14_directory.py`, and the guide "Multi-Agent Patterns".
+- **Gateway agent** (`spade_llm.protocols.GatewayAgent`): a SPADE agent that asks other agents on behalf of clients outside XMPP; the requests of one client conversation to an agent share a thread, so the agent keeps the context.
+- **SPADE agents as an MCP server**: `spade-llm mcp-serve` (stdio or Streamable HTTP) and `create_mcp_server()` make each agent a tool `ask_<agent>(message, conversation_id)` for Claude Desktop, IDEs and other MCP clients; `--directory` adds the tools `find_agents` and `ask_agent` for the agents of the directory. Works with mcp 1.x and 2.x.
+- **A2A bridge** with the official `a2a-sdk` (new extra `spade_llm[a2a]`): `A2AServer` and `spade-llm a2a-serve` serve a SPADE agent as an A2A agent (card from its directory card, one A2A context per conversation); `A2AAgentTool` uses a remote A2A agent as a tool; `A2AProxyAgent` brings a remote A2A agent into XMPP, with its card in the directory; `RemoteA2AAgent` is a small A2A client.
+- Examples `15_mcp_server.py` and `16_a2a.py`, and the guide "Protocols: MCP Server and A2A".
 
 ### Changed
 
