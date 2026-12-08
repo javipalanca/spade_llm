@@ -103,8 +103,15 @@ def _parse_structured(message: Any, output_schema: Any) -> Dict[str, Any]:
     return {"structured": structured}
 
 
-def _usage_and_cost(response: Any) -> Dict[str, Any]:
-    """Token usage, cost and response details of a LiteLLM response."""
+def _usage_and_cost(response: Any, custom_llm_provider: Optional[str] = None) -> Dict[str, Any]:
+    """Token usage, cost and response details of a LiteLLM response.
+
+    ``custom_llm_provider`` is the provider of the configured model. Without it LiteLLM
+    infers the provider from ``response.model``, the name the server returns, which
+    usually has no prefix ("qwen4", "gpt-oss-120b") for OpenAI-compatible servers:
+    LiteLLM then prints "Provider List: https://docs.litellm.ai/docs/providers" on
+    every call before failing.
+    """
     info: Dict[str, Any] = {}
     usage = getattr(response, "usage", None)
     if usage is not None:
@@ -116,7 +123,9 @@ def _usage_and_cost(response: Any) -> Dict[str, Any]:
             "total_tokens": getattr(usage, "total_tokens", None) or (input_tokens + output_tokens),
         }
     try:
-        info["cost"] = litellm.completion_cost(completion_response=response) or 0.0
+        info["cost"] = (
+            litellm.completion_cost(completion_response=response, custom_llm_provider=custom_llm_provider) or 0.0
+        )
     except Exception:  # models without a known price
         info["cost"] = None
     info["response_model"] = getattr(response, "model", None)
@@ -306,11 +315,18 @@ class LLMProvider(BaseLLMProvider):
             logger.error(f"LLM streaming error: {e}", exc_info=True)
             raise
 
+    def _litellm_provider(self) -> Optional[str]:
+        """The LiteLLM provider of the configured model ("openai" for "openai/qwen4")."""
+        provider = self.kwargs.get("custom_llm_provider")
+        if provider:
+            return provider
+        return self.model.split("/", 1)[0] if "/" in self.model else None
+
     def _parse_response(self, response: Any, output_schema: Optional[Any] = None) -> Dict[str, Any]:
         """Turn a LiteLLM response into the result of :meth:`get_llm_response`."""
         message = response.choices[0].message
         result = {"tool_calls": [], "text": None, "structured": None}
-        result.update(_usage_and_cost(response))
+        result.update(_usage_and_cost(response, self._litellm_provider()))
 
         if output_schema is not None:
             result.update(_parse_structured(message, output_schema))
