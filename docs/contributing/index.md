@@ -101,7 +101,7 @@ We use semantic versioning (semver):
 
 - [ ] All tests pass
 - [ ] Documentation updated
-- [ ] Changelog updated
+- [ ] HISTORY.md updated
 - [ ] Version bumped
 - [ ] Release notes prepared
 - [ ] Tagged release created
