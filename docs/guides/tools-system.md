@@ -63,7 +63,7 @@ def get_weather(city: str, unit: Literal["celsius", "fahrenheit"] = "celsius") -
 
 The arguments the LLM sends are **validated and converted** with Pydantic before the
 function is called: a wrong argument does not reach your code, the LLM gets the error
-(`{"error": "Invalid arguments for get_weather: unit: Input should be 'celsius' or 'fahrenheit'"}`)
+(`{"error": "Error executing tool get_weather: Invalid arguments for get_weather: unit: Input should be 'celsius' or 'fahrenheit'"}`)
 and can call the tool again. Parameters can be any type Pydantic understands, also models:
 
 ```python

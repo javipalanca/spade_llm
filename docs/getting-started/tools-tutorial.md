@@ -14,497 +14,434 @@ Tools are Python functions that your LLM agent can call to perform specific task
 ## Prerequisites
 
 - Complete the [First Agent Tutorial](first-agent.md)
-- Basic understanding of Python functions
+- Basic understanding of Python functions and type hints
 - SPADE-LLM installed with all dependencies
 - Access to an LLM provider that supports function calling
 
-## Step 1: Basic Tool Creation
+## Step 1: Your First Tool with `@tool`
 
-Let's start with simple tools. Based on the `ollama_with_tools.py`, here's how to create basic tools:
+The `@tool` decorator turns a plain Python function into a tool. You don't write any
+schema: SPADE-LLM builds it for you.
+
+- The **type hints** of the parameters become the JSON schema the LLM sees.
+- The **docstring** gives the description of the tool, and its `Args:` section the
+  description of each parameter.
 
 ```python
-import spade
-import getpass
 from datetime import datetime
-from spade_llm import LLMAgent, ChatAgent, LLMProvider, LLMTool
 
-# Simple tool functions
+from spade_llm import tool
+
+
+@tool
 def get_current_time() -> str:
     """Get the current date and time."""
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-def calculate_math(expression: str) -> str:
-    """Safely evaluate a mathematical expression."""
-    try:
-        # Only allow basic math operations for safety
-        allowed_names = {
-            k: v for k, v in __builtins__.items()
-            if k in ['abs', 'round', 'min', 'max', 'sum']
-        }
-        result = eval(expression, {"__builtins__": allowed_names})
-        return str(result)
-    except Exception as e:
-        return f"Error: {str(e)}"
 
+@tool
 def get_weather(city: str) -> str:
-    """Get simulated weather for a city."""
+    """
+    Get the weather of a city.
+
+    Args:
+        city: Name of the city, e.g. "Madrid" or "London".
+    """
     weather_data = {
         "madrid": "22°C, sunny",
         "london": "15°C, cloudy",
         "new york": "18°C, rainy",
         "tokyo": "25°C, clear",
-        "paris": "19°C, partly cloudy",
-        "barcelona": "24°C, sunny"
     }
     return weather_data.get(city.lower(), f"No weather data available for {city}")
+```
+
+You can look at the schema that will be sent to the LLM:
+
+```python
+print(get_weather.to_openai_tool())
+```
+
+```json
+{
+  "type": "function",
+  "function": {
+    "name": "get_weather",
+    "description": "Get the weather of a city.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "city": {"type": "string", "description": "Name of the city, e.g. \"Madrid\" or \"London\"."}
+      },
+      "required": ["city"]
+    },
+    "strict": false
+  }
+}
+```
+
+The decorated function can still be called directly (`get_weather("Madrid")`), which is
+handy in tests. Async functions work the same way.
+
+Now give the tools to an agent with `tools=[...]`:
+
+```python
+import getpass
+
+import spade
+
+from spade_llm import ChatAgent, LLMAgent, LLMProvider
+
 
 async def main():
-    print("🔧 Custom Tools Tutorial: Basic Tool Creation")
-
-    # Configuration
     xmpp_server = input("XMPP server domain (default: localhost): ") or "localhost"
 
-    # Create provider (using Ollama as in the example)
     provider = LLMProvider(
         model="ollama/qwen2.5:7b",  # Or any model that supports function calling
         temperature=0.7,
     )
 
-    # Create tools with proper schema definitions
-    tools = [
-        LLMTool(
-            name="get_current_time",
-            description="Get the current date and time",
-            parameters={
-                "type": "object",
-                "properties": {},
-                "required": []
-            },
-            func=get_current_time
-        ),
-        LLMTool(
-            name="calculate_math",
-            description="Safely evaluate a mathematical expression",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "expression": {
-                        "type": "string",
-                        "description": "Mathematical expression to evaluate (e.g., '2 + 3 * 4')"
-                    }
-                },
-                "required": ["expression"]
-            },
-            func=calculate_math
-        ),
-        LLMTool(
-            name="get_weather",
-            description="Get weather information for a city",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "city": {
-                        "type": "string",
-                        "description": "City name (e.g., 'Madrid', 'London')"
-                    }
-                },
-                "required": ["city"]
-            },
-            func=get_weather
-        )
-    ]
-
-    # Create LLM agent with tools
     llm_agent = LLMAgent(
         jid=f"tool_assistant@{xmpp_server}",
         password=getpass.getpass("LLM agent password: "),
         provider=provider,
-        system_prompt="You are a helpful assistant with access to tools: get_current_time, calculate_math, and get_weather. Use these tools when appropriate to help users.",
-        tools=tools  # Pass tools to the agent
+        system_prompt="You are a helpful assistant. Use the tools when they help.",
+        tools=[get_current_time, get_weather],
     )
-
-    # Create chat interface
-    def display_response(message: str, sender: str):
-        print(f"\n🤖 Tool Assistant: {message}")
-        print("-" * 50)
 
     chat_agent = ChatAgent(
         jid=f"user@{xmpp_server}",
         password=getpass.getpass("Chat agent password: "),
         target_agent_jid=f"tool_assistant@{xmpp_server}",
-        display_callback=display_response
     )
 
+    await llm_agent.start()
+    await chat_agent.start()
+
+    print("Try: 'What time is it?' or 'What's the weather in Madrid?'")
+    print("Type 'exit' to quit\n")
     try:
-        # Start agents
-        await llm_agent.start()
-        await chat_agent.start()
-
-        print("✅ Tool assistant started!")
-        print("🔧 Available tools:")
-        print("• get_current_time - Get current date and time")
-        print("• calculate_math - Perform mathematical calculations")
-        print("• get_weather - Get weather for major cities")
-        print("\n💡 Try these queries:")
-        print("• 'What time is it?'")
-        print("• 'Calculate 15 * 8 + 32'")
-        print("• 'What's the weather in Madrid?'")
-        print("Type 'exit' to quit\n")
-
-        # Run interactive chat
         await chat_agent.run_interactive()
-
-    except KeyboardInterrupt:
-        print("\n👋 Shutting down...")
     finally:
         await chat_agent.stop()
         await llm_agent.stop()
-        print("✅ Agents stopped successfully!")
+
 
 if __name__ == "__main__":
-    print("🚀 Prerequisites:")
-    print("• Ollama running: ollama serve")
-    print("• Model available: ollama pull qwen2.5:7b")
-    print("• XMPP server running")
-    print()
-
     spade.run(main())
 ```
 
-## Step 2: Understanding Tool Schemas
+The system prompt does not need to list the tools: the LLM already receives their names,
+descriptions and parameters.
 
-Tool schemas define what parameters your tools accept. Here's the structure:
+## Step 2: Types and Validation
+
+Use richer type hints and the schema gets richer too. Default values make a parameter
+optional, and `Literal` restricts it to a few values:
 
 ```python
-# Tool schema follows JSON Schema format
-tool_schema = {
-    "type": "object",
-    "properties": {
-        "parameter_name": {
-            "type": "string",  # or "number", "boolean", "array", "object"
-            "description": "Clear description of what this parameter does"
-        }
-    },
-    "required": ["parameter_name"]  # List of required parameters
-}
+from typing import Literal
+
+
+@tool
+def get_temperature(city: str, unit: Literal["celsius", "fahrenheit"] = "celsius") -> dict:
+    """
+    Get the current temperature of a city.
+
+    Args:
+        city: Name of the city.
+        unit: Unit of the temperature.
+    """
+    celsius = {"madrid": 22, "london": 15}.get(city.lower(), 20)
+    value = celsius if unit == "celsius" else round(celsius * 9 / 5 + 32)
+    return {"city": city, "temperature": value, "unit": unit}
 ```
 
-### Examples of Different Parameter Types:
+Results that are not strings (like this `dict`) are sent to the LLM as JSON.
+
+For structured arguments, use a Pydantic model. `Field` adds descriptions and limits:
 
 ```python
-# Simple string parameter
-simple_tool = LLMTool(
+from pydantic import BaseModel, Field
+
+
+class Reminder(BaseModel):
+    title: str = Field(description="What to remember")
+    minutes: int = Field(ge=1, le=1440, description="Minutes from now (1-1440)")
+    priority: Literal["low", "medium", "high"] = "medium"
+
+
+@tool
+async def create_reminder(reminder: Reminder) -> str:
+    """Create a reminder."""
+    return f"Reminder '{reminder.title}' set in {reminder.minutes} minutes ({reminder.priority})"
+```
+
+The arguments the LLM sends are **validated and converted** before your function is
+called. If they are wrong, your code is not run: the LLM gets the error and can call the
+tool again with valid arguments. For example, with `minutes=0` the LLM receives:
+
+```json
+{"error": "Error executing tool create_reminder: Invalid arguments for create_reminder: reminder.minutes: Input should be greater than or equal to 1"}
+```
+
+The decorator also takes options:
+
+```python
+@tool(name="weather", description="Weather of a city", strict=True, requires_approval=False)
+def get_weather(city: str) -> str: ...
+```
+
+- `name` and `description` replace the function name and the docstring.
+- `strict=True` rejects arguments that the function does not declare.
+- `requires_approval=True` makes a person approve each call before it runs
+  (see [Tool approvals](../guides/human-in-the-loop.md#tool-approvals)).
+
+## Step 3: State with `ToolContext`
+
+Tools often need to remember something between calls. Instead of a global dictionary
+(shared by every user of the agent), add a parameter typed `ToolContext`. It is not part
+of the schema, so the LLM never sees it. The agent fills it with the context of the call,
+and `ctx.state` is a dictionary that belongs to the current conversation:
+
+```python
+from spade_llm import ToolContext, tool
+
+
+@tool
+def store_note(title: str, content: str, ctx: ToolContext) -> str:
+    """
+    Store a note for later.
+
+    Args:
+        title: Title of the note.
+        content: Content of the note.
+    """
+    notes = ctx.state.setdefault("notes", {})
+    notes[title] = content
+    return f"Note '{title}' stored"
+
+
+@tool
+def list_notes(ctx: ToolContext) -> dict:
+    """List the notes stored in this conversation."""
+    return ctx.state.get("notes", {})
+```
+
+Two users talking to the same agent get separate notes. The context also gives
+`ctx.conversation_id`, `ctx.agent`, `ctx.message` (the message being answered) and
+`ctx.history` (the conversation so far). See [Tool context](../guides/tools-system.md#tool-context).
+
+## Step 4: Low-Level Tools with `LLMTool`
+
+`@tool` covers almost every case. When the schema is only known at runtime (for example,
+it comes from an external API description), create an `LLMTool` and give the JSON schema
+yourself:
+
+```python
+from spade_llm import LLMTool
+
+
+def greet_user(name: str) -> str:
+    return f"Hello, {name}!"
+
+
+greet_tool = LLMTool(
     name="greet_user",
     description="Greet a user by name",
     parameters={
         "type": "object",
         "properties": {
-            "name": {"type": "string", "description": "User's name"}
+            "name": {"type": "string", "description": "User's name"},
         },
-        "required": ["name"]
+        "required": ["name"],
     },
-    func=lambda name: f"Hello, {name}!"
-)
-
-# Multiple parameters with different types
-complex_tool = LLMTool(
-    name="create_reminder",
-    description="Create a reminder with specific details",
-    parameters={
-        "type": "object",
-        "properties": {
-            "title": {"type": "string", "description": "Reminder title"},
-            "minutes": {"type": "number", "description": "Minutes from now"},
-            "priority": {
-                "type": "string",
-                "enum": ["low", "medium", "high"],
-                "description": "Priority level"
-            },
-            "urgent": {"type": "boolean", "description": "Is this urgent?"}
-        },
-        "required": ["title", "minutes"]
-    },
-    func=create_reminder_func
+    func=greet_user,
 )
 ```
 
+`LLMTool` does not validate the arguments: the function receives what the LLM sends.
 
 ## Complete Example: Multi-Tool Agent
 
-Here's a complete example combining all tool types:
+An assistant with a safe calculator, the weather and per-conversation notes:
 
 ```python
-import spade
+import ast
 import getpass
-import logging
+import operator
 from datetime import datetime
-from spade_llm import LLMAgent, ChatAgent, LLMProvider, LLMTool
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+import spade
 
-# Tool memory for data persistence
-tool_memory = {}
+from spade_llm import ChatAgent, LLMAgent, LLMProvider, ToolContext, tool
 
-# Basic utility tools
+OPERATORS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Mod: operator.mod,
+    ast.USub: operator.neg,
+}
+
+
+def _evaluate(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return node.value
+    if isinstance(node, ast.BinOp) and type(node.op) in OPERATORS:
+        return OPERATORS[type(node.op)](_evaluate(node.left), _evaluate(node.right))
+    if isinstance(node, ast.UnaryOp) and type(node.op) in OPERATORS:
+        return OPERATORS[type(node.op)](_evaluate(node.operand))
+    raise ValueError("only numbers and + - * / % are allowed")
+
+
+@tool
+def calculate(expression: str) -> str:
+    """
+    Evaluate an arithmetic expression.
+
+    Args:
+        expression: Expression with numbers and + - * / %, e.g. "15 * 8 + 32".
+    """
+    try:
+        return str(_evaluate(ast.parse(expression, mode="eval").body))
+    except (SyntaxError, ValueError, ZeroDivisionError) as e:
+        return f"Math error: {e}"
+
+
+@tool
 def get_current_time() -> str:
     """Get the current date and time."""
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-def calculate_math(expression: str) -> str:
-    """Safely evaluate mathematical expressions."""
-    try:
-        # Safe evaluation with limited built-ins
-        safe_dict = {"__builtins__": {}}
-        safe_dict.update({name: getattr(__builtins__, name, None)
-                         for name in ['abs', 'round', 'min', 'max', 'sum', 'len']})
-        result = eval(expression, safe_dict)
-        return str(result)
-    except Exception as e:
-        return f"Math error: {str(e)}"
 
+@tool
 def get_weather(city: str) -> str:
-    """Get weather information for major cities."""
+    """
+    Get the weather of a city.
+
+    Args:
+        city: Name of the city, e.g. "Madrid" or "London".
+    """
     weather_data = {
         "madrid": "22°C, sunny with light clouds",
         "london": "15°C, cloudy with occasional rain",
         "new york": "18°C, rainy with strong winds",
         "tokyo": "25°C, clear skies",
         "paris": "19°C, partly cloudy",
-        "barcelona": "24°C, sunny and warm",
-        "berlin": "16°C, overcast",
-        "rome": "26°C, sunny"
+        "rome": "26°C, sunny",
     }
     return weather_data.get(city.lower(), f"Weather data not available for {city}")
 
-# Memory tools for data persistence
-def store_note(title: str, content: str) -> str:
-    """Store a note in memory."""
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    tool_memory[title] = {
-        "content": content,
-        "timestamp": timestamp
-    }
-    return f"Note '{title}' stored successfully"
 
-def retrieve_note(title: str) -> str:
-    """Retrieve a previously stored note."""
-    if title in tool_memory:
-        note = tool_memory[title]
-        return f"Note '{title}' (stored: {note['timestamp']}):\n{note['content']}"
-    else:
+@tool
+def store_note(title: str, content: str, ctx: ToolContext) -> str:
+    """
+    Store a note for later.
+
+    Args:
+        title: Title of the note.
+        content: Content of the note.
+    """
+    notes = ctx.state.setdefault("notes", {})
+    notes[title] = {"content": content, "stored": datetime.now().strftime("%H:%M:%S")}
+    return f"Note '{title}' stored"
+
+
+@tool
+def retrieve_note(title: str, ctx: ToolContext) -> str:
+    """
+    Retrieve a stored note.
+
+    Args:
+        title: Title of the note.
+    """
+    note = ctx.state.get("notes", {}).get(title)
+    if note is None:
         return f"No note found with title '{title}'"
+    return f"{note['content']} (stored at {note['stored']})"
 
-def list_notes() -> str:
-    """List all stored notes."""
-    if tool_memory:
-        notes = [f"'{title}' (stored: {note['timestamp']})"
-                for title, note in tool_memory.items()]
-        return f"Stored notes:\n" + "\n".join(notes)
-    else:
-        return "No notes stored"
 
-# Create comprehensive tool set
-def create_tools():
-    """Create a comprehensive set of tools."""
-    return [
-        # Utility tools
-        LLMTool(
-            name="get_current_time",
-            description="Get the current date and time",
-            parameters={
-                "type": "object",
-                "properties": {},
-                "required": []
-            },
-            func=get_current_time
-        ),
-        LLMTool(
-            name="calculate_math",
-            description="Perform mathematical calculations safely",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "expression": {
-                        "type": "string",
-                        "description": "Mathematical expression (e.g., '2 + 3 * 4', 'round(15.7)')"
-                    }
-                },
-                "required": ["expression"]
-            },
-            func=calculate_math
-        ),
-        LLMTool(
-            name="get_weather",
-            description="Get weather information for major cities",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "city": {
-                        "type": "string",
-                        "description": "City name (Madrid, London, New York, Tokyo, Paris, Barcelona, Berlin, Rome)"
-                    }
-                },
-                "required": ["city"]
-            },
-            func=get_weather
-        ),
+@tool
+def list_notes(ctx: ToolContext) -> list:
+    """List the titles of the stored notes."""
+    return list(ctx.state.get("notes", {}))
 
-        # Memory tools
-        LLMTool(
-            name="store_note",
-            description="Store a note in memory for later retrieval",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "title": {
-                        "type": "string",
-                        "description": "Title of the note"
-                    },
-                    "content": {
-                        "type": "string",
-                        "description": "Content of the note"
-                    }
-                },
-                "required": ["title", "content"]
-            },
-            func=store_note
-        ),
-        LLMTool(
-            name="retrieve_note",
-            description="Retrieve a previously stored note",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "title": {
-                        "type": "string",
-                        "description": "Title of the note to retrieve"
-                    }
-                },
-                "required": ["title"]
-            },
-            func=retrieve_note
-        ),
-        LLMTool(
-            name="list_notes",
-            description="List all stored notes",
-            parameters={
-                "type": "object",
-                "properties": {},
-                "required": []
-            },
-            func=list_notes
-        )
-    ]
 
 async def main():
-    print("🔧 Complete Multi-Tool Agent Example")
-
-    # Configuration
     xmpp_server = input("XMPP server domain (default: localhost): ") or "localhost"
 
-    # Choose provider
     provider_type = input("Provider (openai/ollama): ").lower()
-
     if provider_type == "openai":
         provider = LLMProvider(
             model="gpt-5-nano",
             api_key=getpass.getpass("OpenAI API key: "),
-            temperature=0.7,
         )
-    else:  # ollama
+    else:
         model = input("Ollama model (default: qwen2.5:7b): ") or "qwen2.5:7b"
-        provider = LLMProvider(
-            model=f"ollama/{model}",
-            temperature=0.7,
-        )
+        provider = LLMProvider(model=f"ollama/{model}")
 
-    # Create tools
-    tools = create_tools()
-
-    # Create multi-tool agent
     llm_agent = LLMAgent(
         jid=f"multi_tool_agent@{xmpp_server}",
         password=getpass.getpass("LLM agent password: "),
         provider=provider,
-        system_prompt="""You are a helpful assistant with access to multiple tools:
-
-UTILITY TOOLS:
-- get_current_time: Get current date and time
-- calculate_math: Perform mathematical calculations
-- get_weather: Get weather for major cities
-
-MEMORY TOOLS:
-- store_note: Store information for later retrieval
-- retrieve_note: Get previously stored notes
-- list_notes: See all stored notes
-
-Use these tools appropriately to help users. When using tools, explain what you're doing and why.""",
-        tools=tools
+        system_prompt=(
+            "You are a helpful assistant. Use the tools when they help, "
+            "and say briefly what you did."
+        ),
+        tools=[calculate, get_current_time, get_weather, store_note, retrieve_note, list_notes],
     )
-
-    # Create chat interface
-    def display_response(message: str, sender: str):
-        print(f"\n🤖 Multi-Tool Agent: {message}")
-        print("-" * 60)
 
     chat_agent = ChatAgent(
         jid=f"user@{xmpp_server}",
         password=getpass.getpass("Chat agent password: "),
         target_agent_jid=f"multi_tool_agent@{xmpp_server}",
-        display_callback=display_response
     )
 
+    await llm_agent.start()
+    await chat_agent.start()
+
+    print("Example queries:")
+    print("• 'What time is it and what's the weather in Madrid?'")
+    print("• 'Calculate 15 * 8 + 32 and store the result as a note'")
+    print("• 'Show me all my notes'")
+    print("Type 'exit' to quit\n")
     try:
-        # Start agents
-        await llm_agent.start()
-        await chat_agent.start()
-
-        print("✅ Multi-Tool Agent started!")
-        print("🔧 Available tools:")
-        print("  Utility: time, math, weather")
-        print("  Memory: store/retrieve/list notes")
-        print("\n💡 Example queries:")
-        print("• 'What time is it and what's the weather in Madrid?'")
-        print("• 'Calculate 15 * 8 + 32 and store the result as a note'")
-        print("• 'Store a note about my meeting tomorrow'")
-        print("• 'Show me all my notes'")
-        print("Type 'exit' to quit\n")
-
-        # Run interactive chat
         await chat_agent.run_interactive()
-
-    except KeyboardInterrupt:
-        print("\n👋 Shutting down...")
     finally:
         await chat_agent.stop()
         await llm_agent.stop()
-        print("✅ Multi-Tool Agent stopped!")
+
 
 if __name__ == "__main__":
     spade.run(main())
 ```
 
+A runnable version without an LLM (scripted answers) is in
+[`examples/02_tools.py`](https://github.com/javipalanca/spade_llm/blob/main/examples/02_tools.py).
+
 ## Best Practices
 
 ### 1. Tool Design
-- Keep tools focused on single responsibilities
-- Use clear, descriptive names and documentation
-- Implement comprehensive error handling
-- Validate inputs and sanitize outputs
+- Keep tools focused on a single responsibility
+- Use clear, descriptive function names: they are the tool names the LLM sees
+- Return errors as results (like `calculate` does) so the LLM can react to them
+- Keep per-conversation data in `ctx.state`, not in global variables
 
-### 2. Schema Definition
-- Provide detailed parameter descriptions
-- Use appropriate data types
-- Mark required parameters clearly
-- Include examples in descriptions
+### 2. Type Hints and Docstrings
+- Type every parameter: the type hints are the schema
+- Describe the tool and every parameter in the docstring, with examples of valid values
+- Use `Literal`, defaults and Pydantic models with `Field` limits to restrict arguments
+- Use `requires_approval=True` for tools with side effects that a person should check
 
 ## Next Steps
 
 Now that you understand custom tools, explore:
 
 1. **[Advanced Agent Tutorial](advanced-agent.md)** - Multi-agent workflows with tools
-2. **[MCP Integration Guide](../guides/mcp.md)** - External service integration
-3. **[API Reference](../reference/api/tools.md)** - Complete tools documentation
+2. **[Tools System Guide](../guides/tools-system.md)** - Tool context, parallel calls, RAG and LangChain tools
+3. **[MCP Integration Guide](../guides/mcp.md)** - External service integration
+4. **[API Reference](../reference/api/tools.md)** - Complete tools documentation
 
 Custom tools are powerful building blocks that extend your agents' capabilities beyond text generation, enabling them to interact with the world and perform real tasks.

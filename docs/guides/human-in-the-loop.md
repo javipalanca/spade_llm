@@ -213,7 +213,8 @@ HumanInTheLoopTool(
     human_expert_jid="expert@server",  # Required: Expert's XMPP address
     timeout=300.0,                     # Optional: Response timeout (seconds)
     name="ask_human_expert",           # Optional: Tool name for LLM
-    description="Custom description"   # Optional: When to use this tool
+    description="Custom description",  # Optional: When to use this tool
+    persistent=False,                  # Optional: pause the conversation with an interrupt
 )
 ```
 

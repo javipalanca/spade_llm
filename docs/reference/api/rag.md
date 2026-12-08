@@ -157,7 +157,7 @@ loader = DirectoryLoader(
 )
 
 documents = await loader.load()
-print(f"Loaded {len(documents)} documents)"}
+print(f"Loaded {len(documents)} documents")
 
 # Access metadata
 for doc in documents[:3]:

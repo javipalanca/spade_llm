@@ -26,7 +26,8 @@ LLMTool(
     name: str,
     description: str,
     parameters: Dict[str, Any],
-    func: Callable[..., Any]
+    func: Callable[..., Any],
+    strict: bool = False
 )
 ```
 
@@ -36,6 +37,7 @@ LLMTool(
 - `description` - Tool description for LLM understanding
 - `parameters` - JSON Schema parameter definition
 - `func` - Python function to execute
+- `strict` - Ask the provider for strict argument validation (OpenAI `strict`)
 
 ### Methods
 

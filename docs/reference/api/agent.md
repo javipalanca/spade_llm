@@ -16,11 +16,17 @@ LLMAgent(
     reply_to: Optional[str] = None,
     routing_function: Optional[RoutingFunction] = None,
     system_prompt: Optional[str] = None,
+    context_management: Optional[ContextManagement] = None,
     mcp_servers: Optional[List[MCPServerConfig]] = None,
     tools: Optional[List[LLMTool]] = None,
     termination_markers: Optional[List[str]] = None,
     max_interactions_per_conversation: Optional[int] = None,
     on_conversation_end: Optional[Callable[[str, str], None]] = None,
+    input_guardrails: Optional[List[InputGuardrail]] = None,
+    output_guardrails: Optional[List[OutputGuardrail]] = None,
+    on_guardrail_trigger: Optional[Callable[[GuardrailResult], None]] = None,
+    interaction_memory: Union[bool, Tuple[bool, str]] = False,
+    agent_base_memory: Union[bool, Tuple[bool, str]] = False,
     output_schema: Optional[Type[BaseModel]] = None,
     soft_timeout: Optional[float] = None,
     hard_timeout: Optional[float] = None,
@@ -50,10 +56,16 @@ LLMAgent(
 - `reply_to` - Optional fixed reply destination
 - `routing_function` - Custom routing function
 - `system_prompt` - System instructions for LLM
+- `context_management` - Strategy that controls how much history is sent to the LLM; see [Context Management](../../guides/context-management.md)
+- `mcp_servers` - MCP servers whose tools the agent can use; see [MCP](../../guides/mcp.md)
 - `tools` - List of available tools
 - `termination_markers` - Conversation end markers
 - `max_interactions_per_conversation` - Conversation length limit
 - `on_conversation_end` - Callback when conversation ends
+- `input_guardrails` / `output_guardrails` - Filters for incoming messages and LLM answers; see [Guardrails](../../guides/guardrails.md)
+- `on_guardrail_trigger` - Callback when a guardrail blocks or modifies content
+- `interaction_memory` - Memory of the agent's conversations: `True`, or `(True, "/custom/path")`; see [Memory](../../guides/memory.md)
+- `agent_base_memory` - Long-term memory of the agent: `True`, or `(True, "/custom/path")`; see [Memory](../../guides/memory.md)
 - `output_schema` - Optional Pydantic `BaseModel` class for [structured output](../../guides/structured-output.md). The agent will generate responses conforming to this schema.
 - `soft_timeout` - Seconds after which the tool loop stops and the LLM answers with what it has
 - `hard_timeout` - Seconds after which the processing of a message is cancelled
