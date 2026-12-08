@@ -6,13 +6,22 @@ Complete working examples for SPADE_LLM applications.
 
 The [examples](https://github.com/javipalanca/spade_llm/tree/main/examples) directory
 has a numbered series, one feature each. Every example starts its own XMPP server and
-uses a scripted LLM, so it runs with nothing else installed (the CI runs all of them):
+uses a scripted LLM, so it runs with nothing else installed (the CI runs all of them).
+With `--model` (any [LiteLLM model name](https://docs.litellm.ai/docs/providers)) the
+same example runs with a real LLM:
 
 ```bash
-python examples/01_hello.py
-# with a real LLM (any LiteLLM model name)
-SPADE_LLM_MODEL=openai/gpt-4o-mini OPENAI_API_KEY=sk-... python examples/02_tools.py
+python examples/02_tools.py                                              # scripted answers
+OPENAI_API_KEY=sk-... python examples/02_tools.py --model openai/gpt-4o-mini
+python examples/02_tools.py --model ollama/llama3.2
 ```
+
+`--base-url` is the URL of the API when it is not the default one of the provider,
+e.g. `--model ollama/llama3.2 --base-url http://gpu-server:11434` or an OpenAI-compatible
+server with `--model openai/my-model --base-url http://localhost:8000/v1`.
+
+Each example says which LLM it uses when it starts. `SPADE_LLM_MODEL` and
+`SPADE_LLM_BASE_URL` work as defaults for `--model` and `--base-url`.
 
 | Example | What it shows |
 |---|---|
@@ -36,7 +45,15 @@ For example, `02_tools.py`:
 ## Showcases
 
 [`examples/showcases/`](https://github.com/javipalanca/spade_llm/tree/main/examples/showcases)
-has bigger applications with real LLMs and services (they expect `spade run` in another terminal):
+has bigger applications with real LLMs and services. They take the same options as the
+examples (`--model`, `--base-url`; the RAG ones also `--embedding-model`) and start their
+own XMPP server. `run.py` lists them, with what else each one needs, and launches one:
+
+```bash
+python examples/showcases/run.py                     # list them and choose one
+python examples/showcases/run.py guardrails --model openai/gpt-4o-mini
+python examples/showcases/run.py 3 --model ollama/llama3.2 --base-url http://localhost:11434
+```
 
 **Tool Examples**:
 - `ollama_with_tools.py` - Local models with tools

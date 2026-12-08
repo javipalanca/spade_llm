@@ -4,26 +4,29 @@ RAG Comparison Demo
 Compares LLM responses with and without retrieval.
 Knowledge base: classic literature + Anthropic news.
 
-Setup:
-  1. pip install 'spade_llm[chroma]'
-  2. cp .env.example .env  (fill in LLM_MODEL and EMBEDDING_MODEL)
-  3. spade run  (in a separate terminal)
-  4. python examples/showcases/rag_vs_no_rag.py
+Needs: pip install 'spade_llm[chroma]'
+
+Run it::
+
+    python examples/showcases/rag_vs_no_rag.py --model ollama/llama3.2 --embedding-model ollama/nomic-embed-text --base-url http://localhost:11434
+
+The first run downloads the books and indexes them in .vector_db/, next to this file.
 """
 
 import asyncio
-import os
 import time
 import urllib.request
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+import spade
 from rich import box
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn
 from rich.table import Table
+from showcase_utils import make_embedding_provider, make_provider, parse_args
 from spade.message import Message
 
 from spade_llm import LLMAgent, RetrievalAgent
@@ -35,23 +38,15 @@ from spade_llm.rag import (
     VectorStoreRetriever,
 )
 from spade_llm.tools import RetrievalTool
-from spade_llm.utils import load_env_vars
-
-load_env_vars()
 
 # Configuration
-XMPP_SERVER = os.environ.get("XMPP_SERVER", "localhost")
+XMPP_SERVER = "localhost"
 RETRIEVAL_AGENT_JID = f"retrieval_demo@{XMPP_SERVER}"
 RETRIEVAL_AGENT_PASSWORD = "retrieval_pass"
 LLM_WITH_RAG_JID = f"llm_with_rag@{XMPP_SERVER}"
 LLM_WITH_RAG_PASSWORD = "rag_pass"
 LLM_NO_RAG_JID = f"llm_no_rag@{XMPP_SERVER}"
 LLM_NO_RAG_PASSWORD = "no_rag_pass"
-
-LLM_MODEL = os.environ.get("LLM_MODEL")
-EMBEDDING_MODEL = os.environ.get("EMBEDDING_MODEL")
-if not LLM_MODEL or not EMBEDDING_MODEL:
-    raise SystemExit("LLM_MODEL and EMBEDDING_MODEL must be set — copy .env.example to .env and configure them.")
 
 VECTOR_DB_DIR = Path(__file__).parent / ".vector_db/retrieval_vs_no_retrieval_demo"
 
@@ -411,7 +406,7 @@ async def run_comparison_demo(llm_with_rag: LLMAgent, llm_no_rag: LLMAgent, retr
     )
 
 
-async def main():
+async def main(args):
     console.print("\n")
     console.print(
         Panel(
@@ -423,16 +418,11 @@ async def main():
 
     console.print("[cyan]Initializing LLM providers...[/cyan]")
 
-    embedding_provider = LLMProvider(
-        model=EMBEDDING_MODEL,
-    )
-    console.print(f"   [green]Ready[/green] - Embedding: {EMBEDDING_MODEL}")
+    embedding_provider = make_embedding_provider(args)
+    console.print(f"   [green]Ready[/green] - Embedding: {args.embedding_model}")
 
-    llm_provider = LLMProvider(
-        model=LLM_MODEL,
-        temperature=0.7,
-    )
-    console.print(f"   [green]Ready[/green] - Chat: {LLM_MODEL}")
+    llm_provider = make_provider(args, temperature=0.7)
+    console.print(f"   [green]Ready[/green] - Chat: {args.model}")
 
     retrieval_agent = None
     llm_with_rag = None
@@ -482,4 +472,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    spade.run(main(parse_args(embeddings=True)), embedded_xmpp_server=True)

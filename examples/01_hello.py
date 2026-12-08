@@ -8,11 +8,13 @@ Run it (it starts its own XMPP server)::
 
     python examples/01_hello.py
 
-It uses scripted answers; set SPADE_LLM_MODEL to use a real LLM (see example_utils.py).
+It uses scripted answers. To try it with a real LLM, give a LiteLLM model name::
+
+    OPENAI_API_KEY=sk-... python examples/01_hello.py --model openai/gpt-4o-mini
 """
 
 import spade
-from example_utils import make_provider, quiet
+from example_utils import choose_llm, make_provider, quiet
 
 from spade_llm import ChatAgent, LLMAgent
 
@@ -45,4 +47,5 @@ async def main():
 
 
 if __name__ == "__main__":
+    choose_llm()
     spade.run(main(), embedded_xmpp_server=True)

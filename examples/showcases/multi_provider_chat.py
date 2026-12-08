@@ -1,55 +1,47 @@
 """
 Multi-Provider Chat Example
 
-Shows how to configure different LLM providers with SPADE agents.
-Uncomment the provider block you want, or use LLM_MODEL from .env.
+Shows how to use different LLM providers with SPADE agents: the same chat with
+any model that LiteLLM knows (OpenAI, Anthropic, Ollama, LM Studio, vLLM...).
 
-Setup:
-  1. cp .env.example .env  (configure provider)
-  2. spade run             (in a separate terminal)
-  3. python examples/showcases/multi_provider_chat.py
+Run it::
+
+    python examples/showcases/multi_provider_chat.py --model openai/gpt-4o-mini
+    python examples/showcases/multi_provider_chat.py --model anthropic/claude-haiku-4-5
+    python examples/showcases/multi_provider_chat.py --model ollama/llama3.2 --base-url http://localhost:11434
+    python examples/showcases/multi_provider_chat.py --model openai/<model> --base-url http://localhost:1234/v1
+
+The API keys are read from the environment (or a .env file), e.g. OPENAI_API_KEY.
 """
 
 import logging
-import os
 
 import spade
+from showcase_utils import make_provider, parse_args
 
 from spade_llm.agent import ChatAgent, LLMAgent
-from spade_llm.providers import LLMProvider
-from spade_llm.utils import load_env_vars
 
 logging.basicConfig(level=logging.WARNING)
 
 
-async def main():
-    load_env_vars()
-
-    xmpp_server = os.environ.get("XMPP_SERVER", "localhost")
-
-    model = os.environ.get("LLM_MODEL")
-    if not model:
-        raise SystemExit("LLM_MODEL is not set — copy .env.example to .env and configure it.")
-
-    # Uses LLM_MODEL from .env; LiteLLM reads OPENAI_API_KEY and OPENAI_API_BASE automatically.
-    provider = LLMProvider(model=model, temperature=0.7)
-
-    # Explicit provider examples (override LLM_MODEL):
-    # provider = LLMProvider(model="openai/gpt-5-nano")
-    # provider = LLMProvider(model="anthropic/claude-3-5-haiku-20241022")
-    # provider = LLMProvider(model="openai/your-local-model", base_url="http://localhost:1234/v1")
+async def main(args):
+    # The model of --model and --base-url. In code, e.g.:
+    #   LLMProvider(model="openai/gpt-4o-mini")
+    #   LLMProvider(model="anthropic/claude-haiku-4-5")
+    #   LLMProvider(model="openai/your-local-model", base_url="http://localhost:1234/v1")
+    provider = make_provider(args, temperature=0.7)
 
     system_prompt = "You are a helpful AI assistant. Be concise but informative."
 
     smart_agent = LLMAgent(
-        jid=f"smart@{xmpp_server}",
+        jid="smart@localhost",
         password="smart_pass",
         provider=provider,
         system_prompt=system_prompt,
         max_interactions_per_conversation=10,
     )
     await smart_agent.start()
-    print(f"Smart agent started: smart@{xmpp_server}")
+    print("Smart agent started: smart@localhost")
 
     def display_response(message: str, sender: str):
         print(f"\nAssistant: {message}")
@@ -58,15 +50,15 @@ async def main():
         print(f"You: {message}")
 
     chat_agent = ChatAgent(
-        jid=f"human@{xmpp_server}",
+        jid="human@localhost",
         password="human_pass",
-        target_agent_jid=f"smart@{xmpp_server}",
+        target_agent_jid="smart@localhost",
         display_callback=display_response,
         on_message_sent=on_send,
         verbose=False,
     )
     await chat_agent.start()
-    print(f"Chat agent started: human@{xmpp_server}")
+    print("Chat agent started: human@localhost")
 
     print("\nType 'exit' to quit.\n")
 
@@ -78,4 +70,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    spade.run(main())
+    spade.run(main(parse_args()), embedded_xmpp_server=True)

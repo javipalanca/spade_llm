@@ -20,7 +20,7 @@
 - **OpenTelemetry tracing** (`spade_llm[otel]`): `invoke_agent`, `chat {model}` and `execute_tool {name}` spans with the GenAI semantic conventions. The trace context travels in the XMPP message metadata (W3C `traceparent`), so the work of several agents is one trace.
 - **`ScriptedProvider`** and `tool_call()`: scripted LLM answers for tests and examples.
 - `ChatAgent.ask()`, `ChatAgent.new_conversation()`, `on_stream_chunk`, and answers to the questions of interrupts (the next message of the user answers them).
-- Numbered examples (`examples/01_hello.py` ... `10_distributed.py`) that run with an embedded XMPP server and a scripted LLM (or a real one with `SPADE_LLM_MODEL`); the CI runs them. The previous examples are in `examples/showcases/`.
+- Numbered examples (`examples/01_hello.py` ... `10_distributed.py`) that run with an embedded XMPP server and a scripted LLM (or a real one with `--model` and `--base-url`, e.g. `--model ollama/llama3.2 --base-url http://localhost:11434`); the CI runs them. The previous examples are in `examples/showcases/`: they take the same `--model` and `--base-url` options (and `--embedding-model` the RAG ones), start their own XMPP server, and `examples/showcases/run.py` lists and launches them. In `.env`, `LLM_MODEL` and `EMBEDDING_MODEL` are now `SPADE_LLM_MODEL` and `SPADE_LLM_EMBEDDING_MODEL`, with `SPADE_LLM_BASE_URL`.
 - Guides for hooks, persistence, streaming, observability and testing.
 
 ### Fixed
