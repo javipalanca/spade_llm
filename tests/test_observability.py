@@ -115,6 +115,34 @@ class TestUsage:
         assert response["cost"] is None or response["cost"] >= 0
         assert response["finish_reason"] == "stop"
 
+    @pytest.mark.asyncio
+    async def test_unknown_model_of_an_openai_compatible_server_prints_nothing(self, capsys):
+        """A server that returns a model name without a provider prefix ("qwen4")
+        must not make LiteLLM print its "Provider List" banner on every call."""
+        from spade_llm.context import ContextManager
+
+        context = ContextManager()
+        context.add_message(make_message("Hello"), "conv")
+        provider = LLMProvider(model="openai/qwen4", mock_response="Hi there")
+
+        response = await provider.get_llm_response(context, conversation_id="conv")
+
+        assert response["text"] == "Hi there"
+        assert response["cost"] is None
+        assert "Provider List" not in capsys.readouterr().out
+
+    @pytest.mark.asyncio
+    async def test_known_model_still_reports_its_cost(self):
+        from spade_llm.context import ContextManager
+
+        context = ContextManager()
+        context.add_message(make_message("Hello"), "conv")
+        provider = LLMProvider(model="openai/gpt-4o-mini", mock_response="Hi there")
+
+        response = await provider.get_llm_response(context, conversation_id="conv")
+
+        assert response["cost"] > 0
+
 
 class TestSpans:
     @pytest.mark.asyncio
