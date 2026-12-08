@@ -35,11 +35,11 @@
   - [Built-in XMPP Server](#built-in-xmpp-server)
     - [Start the Server](#start-the-server)
   - [Quick Start](#quick-start)
-    - [Step 1: Start the Built-in XMPP Server](#step-1-start-the-built-in-xmpp-server)
-    - [Step 2: Create and Run Your LLM Agent](#step-2-create-and-run-your-llm-agent)
   - [Examples](#examples)
     - [Multi-Provider Support](#multi-provider-support)
     - [Tools and Function Calling](#tools-and-function-calling)
+    - [Agents as Tools](#agents-as-tools)
+    - [Workflows](#workflows)
     - [Durable, observable, streaming agents](#durable-observable-streaming-agents)
     - [Structured Outputs](#structured-outputs)
     - [RAG (Retrieval-Augmented Generation)](#rag-retrieval-augmented-generation)
@@ -100,6 +100,15 @@ pip install spade_llm[chroma]   # or: uv add spade_llm --extra chroma
 
 # LangChain tool integration
 pip install spade_llm[langchain]   # or: uv add spade_llm --extra langchain
+
+# A2A bridge (official a2a-sdk)
+pip install spade_llm[a2a]
+
+# Conversations saved in Redis
+pip install spade_llm[redis]
+
+# OpenTelemetry tracing
+pip install spade_llm[otel]
 ```
 <!-- --8<-- [end:setup_instructions] -->
 
@@ -122,23 +131,16 @@ The server automatically handles:
 
 Agents automatically connect to the built-in server when using standard SPADE agent configuration.
 
+A program can also start its own server: `spade.run(main(), embedded_xmpp_server=True)`.
+
 ## Quick Start
 
-Get started with SPADE-LLM in just 2 steps:
-
-### Step 1: Start the Built-in XMPP Server
-
-```bash
-# Terminal 1: Start SPADE's built-in server
-spade run
-```
-
-### Step 2: Create and Run Your LLM Agent
+An LLM agent and a `ChatAgent` that talks with it:
 
 ```python
 # your_agent.py
 import spade
-from spade_llm import LLMAgent, LLMProvider
+from spade_llm import ChatAgent, LLMAgent, LLMProvider
 
 async def main():
     provider = LLMProvider(
@@ -146,23 +148,33 @@ async def main():
         api_key="your-api-key",
     )
 
-    agent = LLMAgent(
-        jid="assistant@localhost",  # Connects to built-in server
+    assistant = LLMAgent(
+        jid="assistant@localhost",
         password="password",
         provider=provider,
-        system_prompt="You are a helpful assistant"
+        system_prompt="You are a helpful assistant",
     )
+    user = ChatAgent("user@localhost", "password", target_agent_jid="assistant@localhost")
 
-    await agent.start()
+    await assistant.start()
+    await user.start()
+
+    await user.ask("Hi! I am Ana. What is SPADE?")   # prints the answer
+    await user.ask("Do you remember my name?")       # same conversation
+
+    await user.stop()
+    await assistant.stop()
 
 if __name__ == "__main__":
-    spade.run(main())
+    spade.run(main(), embedded_xmpp_server=True)   # with its own XMPP server
 ```
 
 ```bash
-# Terminal 2: Run your agent
 python your_agent.py
 ```
+
+To use a separate server instead (e.g. for agents in several processes), run
+`spade run` in another terminal and call `spade.run(main())`.
 
 
 ## Examples
@@ -203,6 +215,53 @@ agent = LLMAgent(
 )
 ```
 
+### Agents as Tools
+
+```python
+from spade_llm import AgentTool, LLMAgent
+
+assistant = LLMAgent(
+    jid="assistant@localhost",
+    password="password",
+    provider=provider,
+    system_prompt="Ask the translator and the critic, then answer with both.",
+    tools=[   # the LLM asks these agents over XMPP, at the same time
+        AgentTool("translator@localhost", description="Translates texts to English"),
+        AgentTool("critic@localhost", description="Reviews texts"),
+    ],
+)
+```
+
+Handoffs and swarms (`HandoffTool`), coordinators (`CoordinatorAgent`) and a
+directory of agents (`directory=True`, `find_agents()`) are in the
+[Multi-Agent Patterns](https://spadeagents.eu/docs/spade_llm/guides/multi-agent/) guide.
+
+### Workflows
+
+```python
+from spade_llm import AgentStep, HumanStep, Loop, Parallel, Sequential, SQLiteConversationStore, Workflow, WorkflowAgent
+
+blog = Workflow(
+    AgentStep("researcher@localhost", prompt="Three key facts about: {input}", name="notes"),
+    Loop(   # write and review until the critic approves
+        Sequential(
+            AgentStep("writer@localhost", prompt="Write a post about {input} with: {notes}", name="draft"),
+            AgentStep("critic@localhost", prompt="Review this post: {draft}", name="review"),
+        ),
+        until=lambda ctx: "APPROVED" in ctx.state["review"],
+        max_iterations=3,
+    ),
+    Parallel(   # two translations at the same time
+        AgentStep("translator@localhost", prompt="Translate to Spanish: {draft}", name="spanish"),
+        AgentStep("translator@localhost", prompt="Translate to French: {draft}", name="french"),
+    ),
+    HumanStep("Publish this post?\n\n{draft}", kind="approval", name="approved"),
+    name="blog",
+    store=SQLiteConversationStore("workflows.db"),   # resumed after a restart
+)
+agent = WorkflowAgent("blog@localhost", "password", blog)   # each message is a run
+```
+
 ### Durable, observable, streaming agents
 
 ```python
@@ -219,7 +278,7 @@ agent = LLMAgent(
 print(agent.get_usage())   # tokens and cost; OpenTelemetry traces if installed
 ```
 
-More in the [step-by-step examples](examples/README.md), which run without an LLM or a server.
+More in the [step-by-step examples](https://github.com/javipalanca/spade_llm/blob/main/examples/README.md), which run without an LLM or a server.
 
 ### Structured Outputs
 
@@ -272,10 +331,20 @@ agent = RetrievalAgent(
 - **[Quick Start](https://spadeagents.eu/docs/spade_llm/getting-started/quickstart/)** - Basic usage examples
 - **[Providers](https://spadeagents.eu/docs/spade_llm/guides/providers/)** - LLM provider configuration
 - **[Tools](https://spadeagents.eu/docs/spade_llm/guides/tools-system/)** - Function calling system
+- **[Hooks](https://spadeagents.eu/docs/spade_llm/guides/hooks/)** - Callbacks around messages, LLM calls and tools
+- **[Multi-Agent Patterns](https://spadeagents.eu/docs/spade_llm/guides/multi-agent/)** - Agents as tools, handoffs, swarms and the directory
+- **[Workflows](https://spadeagents.eu/docs/spade_llm/guides/workflows/)** - Deterministic steps of agents, functions and people
+- **[Protocols](https://spadeagents.eu/docs/spade_llm/guides/protocols/)** - SPADE agents as an MCP server, and the A2A bridge
+- **[Human-in-the-Loop](https://spadeagents.eu/docs/spade_llm/guides/human-in-the-loop/)** - Questions to people and tool approvals
+- **[Persistence](https://spadeagents.eu/docs/spade_llm/guides/persistence/)** - Conversations that survive restarts
+- **[Streaming](https://spadeagents.eu/docs/spade_llm/guides/streaming/)** - Answers shown while the LLM writes them
+- **[Observability](https://spadeagents.eu/docs/spade_llm/guides/observability/)** - Usage, cost and OpenTelemetry traces
+- **[Testing Agents](https://spadeagents.eu/docs/spade_llm/guides/testing/)** - Tests and examples without an LLM
 - **[RAG](https://spadeagents.eu/docs/spade_llm/guides/rag-system/)** - Retrieval-Augmented Generation
 - **[Structured Outputs](https://spadeagents.eu/docs/spade_llm/guides/structured-output/)** - Type-safe LLM responses
 - **[Guardrails](https://spadeagents.eu/docs/spade_llm/guides/guardrails/)** - Content filtering and safety
 - **[API Reference](https://spadeagents.eu/docs/spade_llm/reference/)** - Complete API documentation
+- **[Examples](https://github.com/javipalanca/spade_llm/blob/main/examples/README.md)** - 17 step-by-step examples that run without an LLM or a server
 
 ## Contributing
 
