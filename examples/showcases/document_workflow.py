@@ -2,27 +2,27 @@
 Document Creation Workflow
 
 Multi-agent pipeline: Researcher -> Editor -> Reviewer -> Publisher.
+The publisher saves the documents in the current directory.
 
-Setup:
-  1. cp .env.example .env  (fill in LLM_MODEL)
-  2. spade run             (in a separate terminal)
-  3. python examples/document_workflow.py
+Needs: pip install 'spade_llm[langchain]' wikipedia
+
+Run it::
+
+    python examples/showcases/document_workflow.py --model openai/gpt-4o-mini
 """
 
 import asyncio
 import logging
-import os
 from datetime import datetime
 
 import spade
 from langchain_community.tools import WikipediaQueryRun
 from langchain_community.utilities import WikipediaAPIWrapper
+from showcase_utils import make_provider, parse_args
 
 from spade_llm.agent import ChatAgent, LLMAgent
-from spade_llm.providers import LLMProvider
 from spade_llm.routing import RoutingResponse
 from spade_llm.tools import LangChainToolAdapter
-from spade_llm.utils import load_env_vars
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logging.getLogger("spade_llm").setLevel(logging.INFO)
@@ -44,13 +44,8 @@ def review_router(msg, response, context):
         return RoutingResponse(recipients=f"editor@{domain}")
 
 
-async def main():
-    # Load environment
-    load_env_vars()
-    model = os.environ.get("LLM_MODEL")
-    if not model:
-        raise SystemExit("LLM_MODEL is not set — copy .env.example to .env and configure it.")
-    XMPP_SERVER = os.environ.get("XMPP_SERVER", "localhost")
+async def main(args):
+    XMPP_SERVER = "localhost"
     agents_config = {
         "researcher": (f"researcher@{XMPP_SERVER}", "Research Agent"),
         "editor": (f"editor@{XMPP_SERVER}", "Editor Agent"),
@@ -62,9 +57,7 @@ async def main():
     passwords = {role: f"{role}_pass" for role in agents_config}
 
     # Create provider
-    provider = LLMProvider(
-        model=model,
-    )
+    provider = make_provider(args)
 
     tools = [
         LangChainToolAdapter(WikipediaQueryRun(api_wrapper=WikipediaAPIWrapper())),
@@ -167,4 +160,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    spade.run(main())
+    spade.run(main(parse_args()), embedded_xmpp_server=True)

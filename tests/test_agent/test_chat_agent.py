@@ -1,9 +1,11 @@
 """Tests for ChatAgent class."""
 
 import asyncio
+import math
 from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
+from spade.message import Message
 
 from spade_llm.agent import ChatAgent
 from spade_llm.agent.chat_agent import run_interactive_chat, safe_input
@@ -55,277 +57,267 @@ class TestChatAgentInitialization:
         assert agent.verify_security is True
 
 
+def make_agent(**kwargs) -> ChatAgent:
+    return ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost", **kwargs)
+
+
+def incoming(body, message_type="llm", thread="conv", sender="target@localhost", **metadata) -> Message:
+    msg = Message(to="chat@localhost", sender=sender, body=body, thread=thread)
+    msg.set_metadata("message_type", message_type)
+    for key, value in metadata.items():
+        msg.set_metadata(key, value)
+    return msg
+
+
 class TestChatAgentSetup:
     """Test ChatAgent setup functionality."""
 
     @pytest.mark.asyncio
     async def test_setup(self):
-        """Test agent setup."""
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost", verbose=True)
+        """The agent has a behaviour to send and another to receive."""
+        agent = make_agent(verbose=True)
 
         with patch.object(agent, "add_behaviour") as mock_add_behaviour:
-            with patch.object(agent, "set") as mock_set:
-                await agent.setup()
+            await agent.setup()
 
-                # Should add two behaviours
-                assert mock_add_behaviour.call_count == 2
+        kinds = [type(c.args[0]) for c in mock_add_behaviour.call_args_list]
+        assert kinds == [ChatAgent.SendBehaviour, ChatAgent.ReceiveBehaviour]
 
-                # Check that configuration was stored
-                expected_calls = [
-                    call("target_agent_jid", "target@localhost"),
-                    call("message_to_send", None),
-                    call("display_callback", None),
-                    call("on_message_sent", None),
-                    call("on_message_received", None),
-                    call("verbose", True),
-                    call("response_received", False),
-                ]
-                mock_set.assert_has_calls(expected_calls, any_order=True)
+    def test_session_thread(self):
+        """All the messages of a session belong to one conversation."""
+        agent = make_agent()
+        assert agent.thread.startswith("chat-")
+        assert make_agent().thread != agent.thread
+        assert make_agent(thread="mine").thread == "mine"
+
+        old = agent.thread
+        assert agent.new_conversation() != old
+        assert agent.new_conversation("next") == "next" == agent.thread
 
 
 class TestChatAgentSendBehaviour:
     """Test ChatAgent SendBehaviour."""
 
     @pytest.mark.asyncio
-    async def test_send_behaviour_no_message(self):
-        """Test SendBehaviour when no message is queued."""
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost")
-
+    async def test_send_behaviour_waits_for_a_message(self):
+        """Without queued messages the behaviour waits (no polling)."""
+        agent = make_agent()
         behaviour = agent.SendBehaviour()
-        behaviour.get = Mock(return_value=None)
+        behaviour.set_agent(agent)
         behaviour.send = AsyncMock()
 
-        await behaviour.run()
-
-        # Should not send anything
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(behaviour.run(), 0.05)
         behaviour.send.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_send_behaviour_with_message(self):
-        """Test SendBehaviour when message is queued."""
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost")
-
+        """Queued messages are sent in the session thread."""
+        agent = make_agent()
         behaviour = agent.SendBehaviour()
-
-        def mock_get(key):
-            if key == "message_to_send":
-                return "Test message"
-            elif key == "target_agent_jid":
-                return "target@localhost"
-            elif key == "verbose":
-                return False
-            elif key == "on_message_sent":
-                return None
-            return None
-
-        behaviour.get = Mock(side_effect=mock_get)
-        behaviour.set = Mock()
+        behaviour.set_agent(agent)
         behaviour.send = AsyncMock()
 
+        agent.send_message("Test message")
+        assert agent.is_waiting_response()
         await behaviour.run()
 
-        # Should send message
-        behaviour.send.assert_called_once()
-        sent_message = behaviour.send.call_args[0][0]
-        assert sent_message.body == "Test message"
-        assert sent_message.to == "target@localhost"
-
-        # Should clear the queued message
-        behaviour.set.assert_called_with("message_to_send", None)
+        sent = behaviour.send.call_args[0][0]
+        assert sent.to == "target@localhost"
+        assert sent.body == "Test message"
+        assert sent.thread == agent.thread
+        assert sent.get_metadata("performative") == "request"
+        assert sent.get_metadata("message_type") == "llm"
 
     @pytest.mark.asyncio
     async def test_send_behaviour_with_callback(self):
         """Test SendBehaviour with callback."""
         callback = Mock()
-
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost")
-
+        agent = make_agent(on_message_sent=callback)
         behaviour = agent.SendBehaviour()
-
-        def mock_get(key):
-            if key == "message_to_send":
-                return "Test message"
-            elif key == "target_agent_jid":
-                return "target@localhost"
-            elif key == "verbose":
-                return False
-            elif key == "on_message_sent":
-                return callback
-            return None
-
-        behaviour.get = Mock(side_effect=mock_get)
-        behaviour.set = Mock()
+        behaviour.set_agent(agent)
         behaviour.send = AsyncMock()
 
+        agent.send_message("Test message")
         await behaviour.run()
 
-        # Should call callback
         callback.assert_called_once_with("Test message", "target@localhost")
 
     @pytest.mark.asyncio
     async def test_send_behaviour_verbose(self):
         """Test SendBehaviour in verbose mode."""
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost", verbose=True)
-
+        agent = make_agent(verbose=True)
         behaviour = agent.SendBehaviour()
-
-        def mock_get(key):
-            if key == "message_to_send":
-                return "Test message"
-            elif key == "target_agent_jid":
-                return "target@localhost"
-            elif key == "verbose":
-                return True
-            elif key == "on_message_sent":
-                return None
-            return None
-
-        behaviour.get = Mock(side_effect=mock_get)
-        behaviour.set = Mock()
+        behaviour.set_agent(agent)
         behaviour.send = AsyncMock()
 
+        agent.send_message("Test message")
         with patch("spade_llm.agent.chat_agent.logger") as mock_logger:
             await behaviour.run()
-
-            # Should log in verbose mode
-            mock_logger.info.assert_called_once()
+        mock_logger.info.assert_called_once()
 
 
 class TestChatAgentReceiveBehaviour:
     """Test ChatAgent ReceiveBehaviour."""
 
     @pytest.mark.asyncio
-    async def test_receive_behaviour_no_message(self):
-        """Test ReceiveBehaviour when no message is received."""
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost")
-
+    async def test_receive_waits_without_timeout(self):
+        agent = make_agent()
         behaviour = agent.ReceiveBehaviour()
+        behaviour.set_agent(agent)
         behaviour.receive = AsyncMock(return_value=None)
-        behaviour.get = Mock(return_value=None)
-        behaviour.set = Mock()
 
         await behaviour.run()
 
-        # Should not set response_received
-        behaviour.set.assert_not_called()
+        behaviour.receive.assert_called_once_with(timeout=math.inf)
+        assert agent.last_response is None
 
     @pytest.mark.asyncio
     async def test_receive_behaviour_with_message_default_display(self):
         """Test ReceiveBehaviour with message and default display."""
-        mock_response = Mock()
-        mock_response.body = "Response message"
-        mock_response.sender = "sender@localhost"
-
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost")
-
+        on_received = Mock()
+        agent = make_agent(on_message_received=on_received)
+        agent.send_message("question")
         behaviour = agent.ReceiveBehaviour()
-        behaviour.receive = AsyncMock(return_value=mock_response)
-
-        def mock_get(key):
-            if key == "display_callback":
-                return None
-            elif key == "on_message_received":
-                return None
-            return None
-
-        behaviour.get = Mock(side_effect=mock_get)
-        behaviour.set = Mock()
+        behaviour.set_agent(agent)
+        behaviour.receive = AsyncMock(return_value=incoming("Test response"))
 
         with patch("builtins.print") as mock_print:
             await behaviour.run()
 
-            # Should print with default format
-            mock_print.assert_called_once_with("\nResponse from sender@localhost: 'Response message'")
-
-            # Should mark response as received
-            behaviour.set.assert_called_once_with("response_received", True)
+        mock_print.assert_called_once_with("\nResponse from target@localhost: 'Test response'")
+        assert not agent.is_waiting_response()
+        assert agent.last_response.body == "Test response"
+        on_received.assert_called_once_with("Test response", "target@localhost")
 
     @pytest.mark.asyncio
     async def test_receive_behaviour_with_custom_display(self):
         """Test ReceiveBehaviour with custom display callback."""
-        display_callback = Mock()
-        on_received_callback = Mock()
-
-        mock_response = Mock()
-        mock_response.body = "Response message"
-        mock_response.sender = "sender@localhost"
-
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost")
-
+        display = Mock()
+        agent = make_agent(display_callback=display)
         behaviour = agent.ReceiveBehaviour()
-        behaviour.receive = AsyncMock(return_value=mock_response)
+        behaviour.set_agent(agent)
+        behaviour.receive = AsyncMock(return_value=incoming("Test response"))
 
-        def mock_get(key):
-            if key == "display_callback":
-                return display_callback
-            elif key == "on_message_received":
-                return on_received_callback
-            return None
+        with patch("builtins.print") as mock_print:
+            await behaviour.run()
 
-        behaviour.get = Mock(side_effect=mock_get)
-        behaviour.set = Mock()
+        display.assert_called_once_with("Test response", "target@localhost")
+        mock_print.assert_not_called()
 
-        await behaviour.run()
 
-        # Should call custom display callback
-        display_callback.assert_called_once_with("Response message", "sender@localhost")
+class TestChatAgentStreaming:
+    @pytest.mark.asyncio
+    async def test_stream_is_printed_as_it_arrives(self, capsys):
+        agent = make_agent()
+        agent.send_message("question")
+        agent._handle_incoming(incoming("Hello ", "llm_stream", stream_id="s1", seq="0"))
+        agent._handle_incoming(incoming("world", "llm_stream", stream_id="s1", seq="1"))
+        assert agent.is_waiting_response()  # the answer has not finished
 
-        # Should call received callback
-        on_received_callback.assert_called_once_with("Response message", "sender@localhost")
+        agent._handle_incoming(incoming("Hello world", stream_id="s1"))
 
-        # Should mark response as received
-        behaviour.set.assert_called_once_with("response_received", True)
+        assert capsys.readouterr().out == "\nResponse from target@localhost: Hello world\n"
+        assert not agent.is_waiting_response()
+        assert agent.last_response.body == "Hello world"
+
+    @pytest.mark.asyncio
+    async def test_final_text_is_shown_if_it_differs_from_the_stream(self, capsys):
+        agent = make_agent()
+        agent._handle_incoming(incoming("Draft", "llm_stream", stream_id="s1", seq="0"))
+        agent._handle_incoming(incoming("Final", stream_id="s1"))
+        assert capsys.readouterr().out.endswith("Response from target@localhost: 'Final'\n")
+
+    @pytest.mark.asyncio
+    async def test_stream_callback(self, capsys):
+        chunks = Mock()
+        display = Mock()
+        agent = make_agent(on_stream_chunk=chunks, display_callback=display)
+        agent._handle_incoming(incoming("Hel", "llm_stream", stream_id="s1", seq="0"))
+        agent._handle_incoming(incoming("lo", "llm_stream", stream_id="s1", seq="1"))
+        agent._handle_incoming(incoming("Hello", stream_id="s1"))
+
+        assert chunks.call_args_list == [call("Hel", "target@localhost"), call("lo", "target@localhost")]
+        display.assert_called_once_with("Hello", "target@localhost")
+        assert capsys.readouterr().out == ""
+
+
+class TestChatAgentQuestions:
+    @pytest.mark.asyncio
+    async def test_the_next_message_answers_a_question(self, capsys):
+        agent = make_agent()
+        agent.send = AsyncMock()
+        agent.send_message("delete the file")
+        agent._handle_incoming(
+            incoming("[Query x] Approve?", "interrupt", thread="interrupt-1", sender="approver@localhost")
+        )
+
+        assert not agent.is_waiting_response()
+        assert agent.pending_question == ("approver@localhost", "interrupt-1")
+        assert "Question from approver@localhost: [Query x] Approve?" in capsys.readouterr().out
+
+        await agent.send_message_async("yes")
+        answer = agent.send.call_args[0][0]
+        assert (str(answer.to), answer.thread, answer.body) == ("approver@localhost", "interrupt-1", "yes")
+        assert agent.pending_question is None
+
+        # The next messages go to the target agent again
+        await agent.send_message_async("thanks")
+        assert agent.send.call_args[0][0].thread == agent.thread
 
 
 class TestChatAgentMessageSending:
     """Test ChatAgent message sending methods."""
 
     def test_send_message(self):
-        """Test send_message method."""
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost")
-
-        agent.set = Mock()
-
+        """send_message queues the message and waits for a new response."""
+        agent = make_agent()
         agent.send_message("Test message")
-
-        # Should queue message and reset response flag
-        expected_calls = [call("message_to_send", "Test message"), call("response_received", False)]
-        agent.set.assert_has_calls(expected_calls)
+        assert agent._outbox.get_nowait() == "Test message"
+        assert agent.is_waiting_response()
 
     @pytest.mark.asyncio
     async def test_send_message_async(self):
         """Test send_message_async method."""
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost", verbose=True)
-
+        agent = make_agent(verbose=True)
         agent.send = AsyncMock()
 
         with patch("spade_llm.agent.chat_agent.logger") as mock_logger:
             await agent.send_message_async("Test message")
 
-            # Should send message
             agent.send.assert_called_once()
             sent_message = agent.send.call_args[0][0]
             assert sent_message.body == "Test message"
             assert sent_message.to == "target@localhost"
-
-            # Should log in verbose mode
+            assert sent_message.thread == agent.thread
             mock_logger.info.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_send_message_async_with_callback(self):
         """Test send_message_async with callback."""
         callback = Mock()
-
-        agent = ChatAgent(
-            jid="chat@localhost", password="password", target_agent_jid="target@localhost", on_message_sent=callback
-        )
-
+        agent = make_agent(on_message_sent=callback)
         agent.send = AsyncMock()
 
         await agent.send_message_async("Test message")
 
-        # Should call callback
         callback.assert_called_once_with("Test message", "target@localhost")
+
+    @pytest.mark.asyncio
+    async def test_ask(self):
+        agent = make_agent(display_callback=Mock())
+
+        async def reply(msg):
+            asyncio.get_running_loop().call_soon(agent._handle_incoming, incoming(f"echo: {msg.body}"))
+
+        agent.send = AsyncMock(side_effect=reply)
+        assert await agent.ask("hi", timeout=1) == "echo: hi"
+
+    @pytest.mark.asyncio
+    async def test_ask_timeout(self):
+        agent = make_agent()
+        agent.send = AsyncMock()
+        assert await agent.ask("hi", timeout=0.01) is None
 
 
 class TestChatAgentResponseWaiting:
@@ -333,47 +325,27 @@ class TestChatAgentResponseWaiting:
 
     @pytest.mark.asyncio
     async def test_wait_for_response_success(self):
-        """Test wait_for_response when response is received."""
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost")
+        """wait_for_response returns when the response arrives."""
+        agent = make_agent(display_callback=Mock())
+        agent.send_message("question")
+        asyncio.get_running_loop().call_later(0.01, agent._handle_incoming, incoming("answer"))
 
-        # Mock get to return True after a short delay
-        call_count = 0
-
-        def mock_get(key):
-            nonlocal call_count
-            call_count += 1
-            if key == "response_received":
-                return call_count > 2  # Return True after a few calls
-            return None
-
-        agent.get = Mock(side_effect=mock_get)
-
-        result = await agent.wait_for_response(timeout=1.0)
-
-        assert result is True
+        assert await agent.wait_for_response(timeout=1.0) is True
 
     @pytest.mark.asyncio
     async def test_wait_for_response_timeout(self):
         """Test wait_for_response when timeout occurs."""
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost")
-
-        # Mock get to always return False
-        agent.get = Mock(return_value=False)
-
-        result = await agent.wait_for_response(timeout=0.1)
-
-        assert result is False
+        agent = make_agent()
+        agent.send_message("question")
+        assert await agent.wait_for_response(timeout=0.01) is False
 
     def test_is_waiting_response(self):
         """Test is_waiting_response method."""
-        agent = ChatAgent(jid="chat@localhost", password="password", target_agent_jid="target@localhost")
-
-        # Test when waiting
-        agent.get = Mock(return_value=False)
+        agent = make_agent(display_callback=Mock())
+        assert agent.is_waiting_response() is False
+        agent.send_message("question")
         assert agent.is_waiting_response() is True
-
-        # Test when not waiting
-        agent.get = Mock(return_value=True)
+        agent._handle_incoming(incoming("answer"))
         assert agent.is_waiting_response() is False
 
 
@@ -570,3 +542,20 @@ class TestChatAgentEdgeCases:
 
         # Should have sent all messages
         assert agent.send.call_count == 5
+
+
+class TestChatAgentStop:
+    @pytest.mark.asyncio
+    async def test_kill_wakes_up_the_send_behaviour(self):
+        agent = make_agent()
+        behaviour = agent.SendBehaviour()
+        behaviour.set_agent(agent)
+        behaviour.send = AsyncMock()
+
+        task = asyncio.create_task(behaviour.run())
+        await asyncio.sleep(0)
+        behaviour.kill()
+        await asyncio.wait_for(task, 1)
+
+        assert behaviour.is_killed()
+        behaviour.send.assert_not_called()

@@ -106,20 +106,30 @@ function createQueryCard(query) {
     return cardElement;
 }
 
+// Value of a SPADE metadata field of a message (sent as a jabber:x:data form)
+function getMetadata(stanza, key) {
+    const form = stanza.getChild('x', 'jabber:x:data');
+    if (!form) {
+        return null;
+    }
+    const field = form.getChildren('field').find(f => f.attrs.var === key);
+    return field ? field.getChildText('value') : null;
+}
+
 // Add new query to the UI
 function addQuery(stanza) {
-    let queryId = stanza.attrs.thread;
+    // Pieces of streamed answers are not questions
+    if (getMetadata(stanza, 'message_type') === 'llm_stream') {
+        return;
+    }
+
+    // The thread of the question (SPADE sends it as a <thread> element)
+    let queryId = stanza.getChildText('thread') || stanza.attrs.thread;
     const body = stanza.getChildText('body');
 
     // If no thread ID in attributes, try to extract from metadata
     if (!queryId) {
-        const metadata = stanza.getChild('x', 'jabber:x:data');
-        if (metadata) {
-            const threadField = metadata.getChildren('field').find(f => f.attrs.var === 'query_id');
-            if (threadField) {
-                queryId = threadField.getChildText('value');
-            }
-        }
+        queryId = getMetadata(stanza, 'query_id');
     }
 
     // If still no queryId, extract from body
@@ -189,9 +199,9 @@ async function sendResponse(query, responseText) {
             'message',
             {
                 to: query.from,
-                type: 'chat',
-                thread: query.id
+                type: 'chat'
             },
+            xml('thread', {}, query.id),
             xml('body', {}, responseText)
         );
 

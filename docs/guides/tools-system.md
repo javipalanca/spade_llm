@@ -39,13 +39,84 @@ When an LLM agent receives a message, it can either respond directly or **decide
 5. **_Context Integration_**: Results are added back to the conversation
 6. **_Final Response_**: The LLM processes results and provides a complete answer
 
-## Basic Tool Definition
+## Defining Tools with `@tool`
+
+The `@tool` decorator turns a Python function (sync or async) into a tool. The JSON
+schema the LLM sees is built from the **type hints**, and the descriptions from the
+**docstring** (Google or Sphinx style):
+
+```python
+from typing import Literal
+from spade_llm import tool
+
+@tool
+def get_weather(city: str, unit: Literal["celsius", "fahrenheit"] = "celsius") -> dict:
+    """
+    Get the current weather of a city.
+
+    Args:
+        city: Name of the city.
+        unit: Unit of the temperature.
+    """
+    return {"city": city, "temperature": 22, "unit": unit}
+```
+
+The arguments the LLM sends are **validated and converted** with Pydantic before the
+function is called: a wrong argument does not reach your code, the LLM gets the error
+(`{"error": "Invalid arguments for get_weather: unit: Input should be 'celsius' or 'fahrenheit'"}`)
+and can call the tool again. Parameters can be any type Pydantic understands, also models:
+
+```python
+from pydantic import BaseModel, Field
+
+class Booking(BaseModel):
+    city: str
+    nights: int = Field(ge=1, le=30)
+
+@tool
+async def book_hotel(booking: Booking) -> str:
+    """Book a hotel room."""
+    return f"Booked {booking.nights} nights in {booking.city}"
+```
+
+Options: `@tool(name="weather", description="...", strict=True, requires_approval=True)`.
+`strict=True` rejects arguments that are not in the schema; `requires_approval` makes
+a person approve each call (see [Human-in-the-Loop](human-in-the-loop.md#tool-approvals)).
+
+The decorated function can still be called directly (`get_weather("Valencia")`), which
+is handy in tests. Results that are not strings are sent to the LLM as JSON.
+
+### Tool context
+
+A parameter typed `ToolContext` is not part of the schema: the agent fills it with the
+context of the call. It gives the tool the conversation, the agent and a per-conversation
+`state` dict shared with [hooks](hooks.md), and lets it ask a person with
+`ctx.interrupt()`:
+
+```python
+from spade_llm import ToolContext, tool
+
+@tool
+def add_to_cart(item: str, ctx: ToolContext) -> list:
+    """Add an item to the shopping cart."""
+    cart = ctx.state.setdefault("cart", [])
+    cart.append(item)
+    return cart
+```
+
+`ctx.conversation_id`, `ctx.agent`, `ctx.message` (the message being answered),
+`ctx.history` (the conversation so far), `ctx.tool_call_id` and `ctx.tool_name` are
+also available.
+
+### Low-level tools: `LLMTool`
+
+`LLMTool` takes the JSON schema explicitly. It is useful for tools whose schema is
+built at runtime (e.g. from an external API description):
 
 ```python
 from spade_llm import LLMTool
 
 async def get_weather(city: str) -> str:
-    """Get weather for a city."""
     return f"Weather in {city}: 22°C, sunny"
 
 weather_tool = LLMTool(
@@ -71,7 +142,7 @@ agent = LLMAgent(
     jid="assistant@example.com",
     password="password",
     provider=provider,
-    tools=[weather_tool]  # Register tools
+    tools=[get_weather, book_hotel]  # Register tools
 )
 ```
 

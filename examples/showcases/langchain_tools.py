@@ -3,45 +3,33 @@ LangChain Tools Example
 
 Demonstrates using LangChain tools (DuckDuckGo search, Wikipedia) with SPADE agents.
 
-Setup:
-  1. cp .env.example .env  (fill in LLM_MODEL)
-  2. spade run             (in a separate terminal)
-  3. python examples/langchain_tools.py
-"""
+Needs: pip install 'spade_llm[langchain]' ddgs wikipedia
 
-import os
+Run it::
+
+    python examples/showcases/langchain_tools.py --model openai/gpt-4o-mini
+"""
 
 import spade
 from langchain_community.tools import DuckDuckGoSearchRun, WikipediaQueryRun
 from langchain_community.utilities import WikipediaAPIWrapper
+from showcase_utils import make_provider, parse_args
 
 from spade_llm.agent import ChatAgent, LLMAgent
-from spade_llm.providers import LLMProvider
 from spade_llm.tools import LangChainToolAdapter
-from spade_llm.utils import load_env_vars
 
 
-async def main():
-    load_env_vars()
-    model = os.environ.get("LLM_MODEL")
-    if not model:
-        raise SystemExit("LLM_MODEL is not set — copy .env.example to .env and configure it.")
-    xmpp_server = os.environ.get("XMPP_SERVER", "localhost")
+async def main(args):
 
     tools = [
         LangChainToolAdapter(DuckDuckGoSearchRun()),
         LangChainToolAdapter(WikipediaQueryRun(api_wrapper=WikipediaAPIWrapper())),
     ]
 
-    # Option 1: use model from .env (LiteLLM reads OPENAI_API_KEY and OPENAI_API_BASE)
-    provider = LLMProvider(model=model)
-
-    # Option 2: explicit provider (overrides .env)
-    # provider = LLMProvider(model="openai/gpt-5-nano")
-    # provider = LLMProvider(model="anthropic/claude-3-5-haiku-20241022")
+    provider = make_provider(args)
 
     smart_agent = LLMAgent(
-        jid=f"smart@{xmpp_server}",
+        jid="smart@localhost",
         password="smart_pass",
         provider=provider,
         system_prompt="You are a helpful assistant with web search and Wikipedia access. Use them for up-to-date information.",
@@ -49,16 +37,16 @@ async def main():
     )
 
     await smart_agent.start()
-    print(f"Smart agent started: smart@{xmpp_server}")
+    print("Smart agent started: smart@localhost")
 
     chat = ChatAgent(
-        jid=f"human@{xmpp_server}",
+        jid="human@localhost",
         password="human_pass",
-        target_agent_jid=f"smart@{xmpp_server}",
+        target_agent_jid="smart@localhost",
     )
 
     await chat.start()
-    print(f"Chat agent started: human@{xmpp_server}")
+    print("Chat agent started: human@localhost")
     print("Available tools: DuckDuckGo Search, Wikipedia")
     print("Type 'exit' to quit.\n")
 
@@ -70,4 +58,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    spade.run(main())
+    spade.run(main(parse_args()), embedded_xmpp_server=True)

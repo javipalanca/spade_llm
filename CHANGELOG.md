@@ -10,6 +10,18 @@
 - **Soft/hard timeouts** (`soft_timeout`, `hard_timeout`) for the tool-call loop and the whole message processing.
 - **Persistent MCP sessions**: all tools of an MCP server share one connection, kept open between calls and reopened if it is lost (`MCPServerConfig.persistent=True` by default; `persistent=False` restores one connection per call). `LLMAgent.stop()` closes them.
 - `get_current_conversation_id()` utility (a `ContextVar` set while a message is processed).
+- **`@tool` decorator** (`FunctionTool`): the JSON schema comes from the type hints and the docstring (Google or Sphinx), and the arguments are validated with Pydantic (also Pydantic models); invalid arguments are returned to the LLM as an error. Options: `name`, `description`, `strict`, `requires_approval`.
+- **`ToolContext`**: a tool parameter typed `ToolContext` gets the conversation, the agent, the history and a per-conversation `state` dict shared with hooks.
+- **Hooks** (`AgentHooks`, `hooks=` and `add_hook()`): `before_agent`/`after_agent`, `before_model`/`after_model` and `before_tool`/`after_tool`. A `before_*` hook that returns something skips the step; `after_*` hooks can replace the result.
+- **Interrupts and tool approvals**: `ctx.interrupt(question)` pauses the conversation until a person answers (the tool runs again with the answer); `@tool(requires_approval=True | callable)` asks for approval before each call; `HumanInTheLoopTool(persistent=True)`. `interrupt_to`, `on_interrupt` and `get_pending_interrupts()` in `LLMAgent`. Other messages of a paused conversation get a "waiting for an answer" reply.
+- **Persistence**: `conversation_store=` with `InMemoryConversationStore`, `SQLiteConversationStore` and `RedisConversationStore` (`spade_llm[redis]`). Conversations (history, `ctx.state`, limits, usage) and pending interrupts survive a restart. `max_conversations` keeps only the most recently used conversations in memory; `forget_conversation()`.
+- **Streaming**: `stream=True` sends the text of the answers while the LLM generates it (`message_type="llm_stream"` messages with `stream_id` and `seq`, grouped every `stream_interval` seconds); `LLMProvider.stream_llm_response()`.
+- **Usage and cost**: providers return `usage`, `cost`, `response_model`, `response_id` and `finish_reason`; `get_usage(conversation_id)` gives the LLM calls, tokens and cost per conversation or in total (`Usage`).
+- **OpenTelemetry tracing** (`spade_llm[otel]`): `invoke_agent`, `chat {model}` and `execute_tool {name}` spans with the GenAI semantic conventions. The trace context travels in the XMPP message metadata (W3C `traceparent`), so the work of several agents is one trace.
+- **`ScriptedProvider`** and `tool_call()`: scripted LLM answers for tests and examples.
+- `ChatAgent.ask()`, `ChatAgent.new_conversation()`, `on_stream_chunk`, and answers to the questions of interrupts (the next message of the user answers them).
+- Numbered examples (`examples/01_hello.py` ... `10_distributed.py`) that run with an embedded XMPP server and a scripted LLM (or a real one with `--model` and `--base-url`, e.g. `--model ollama/llama3.2 --base-url http://localhost:11434`); the CI runs them. The previous examples are in `examples/showcases/`: they take the same `--model` and `--base-url` options (and `--embedding-model` the RAG ones), start their own XMPP server, and `examples/showcases/run.py` lists and launches them. In `.env`, `LLM_MODEL` and `EMBEDDING_MODEL` are now `SPADE_LLM_MODEL` and `SPADE_LLM_EMBEDDING_MODEL`, with `SPADE_LLM_BASE_URL`.
+- Guides for hooks, persistence, streaming, observability and testing.
 
 ### Fixed
 
@@ -24,6 +36,9 @@
 - `asyncio.get_event_loop()` and `asyncio.iscoroutinefunction()` replaced (deprecated in Python 3.12/3.14); async callables with `__call__` are supported as tools and guardrails.
 - Message metadata is copied when a message is processed, so routing sees the original metadata.
 - `CoordinatorAgent` processes one message at a time (its coordination state is shared).
+- `ChatAgent` started a new conversation with every message (the messages had no thread), so the target agent did not remember the session. Now a session is one conversation (`thread`).
+- `ChatAgent` no longer polls: it waits for the messages to send and for the answers, and stops at once.
+- The human expert web interface sends the answer in the `<thread>` element, so persistent questions are matched.
 
 ### Changed
 
@@ -31,6 +46,7 @@
 - Dependencies: `litellm>=1.81.0` (excluding the compromised 1.82.7 and 1.82.8), `mcp>=1.21.2` (1.x and 2.x). Removed the direct `pyjabber` dependency.
 - Default timeouts: `ChatAgent` waits 120 s for a response (was 10 s); stdio MCP `read_timeout_seconds` is 60 s (was 5 s).
 - CI tests Python 3.11 to 3.14 on Linux, macOS and Windows, plus MCP 1.x.
+- Tool results that are not strings are sent to the LLM as JSON (they were sent with `str()`).
 
 ## [0.3.0] - 2026-03-31
 

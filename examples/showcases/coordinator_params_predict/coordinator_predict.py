@@ -4,11 +4,11 @@
 Multi-agent workflow for tuning 3D printing parameters:
 Tuner (ML model) → Validator (range checks) → Saver (results storage)
 
-SETUP:
-  1. cp .env.example .env  (fill in LLM_MODEL)
-  2. Ensure regresion3d_simple.joblib exists in the models/ directory
-  3. spade run             (in a separate terminal)
-  4. python examples/coordinator_params_predict/coordinator_predict.py
+Needs: pip install joblib pandas scikit-learn (the model is models/regresion3d_simple.joblib)
+
+Run it::
+
+    python examples/showcases/coordinator_params_predict/coordinator_predict.py --model openai/gpt-4o-mini
 
 USES:
   - SPADE Agent framework for custom behaviors
@@ -22,7 +22,9 @@ import json
 import logging
 import os
 import random
+import sys
 from datetime import datetime
+from pathlib import Path
 
 import joblib
 import pandas as pd
@@ -32,9 +34,10 @@ from spade.behaviour import CyclicBehaviour
 
 from spade_llm.agent import ChatAgent
 from spade_llm.agent.coordinator_agent import CoordinatorAgent
-from spade_llm.providers import LLMProvider
 from spade_llm.tools import LLMTool
-from spade_llm.utils import load_env_vars
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # showcase_utils
+from showcase_utils import make_provider, parse_args  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logging.getLogger("spade_llm").setLevel(logging.INFO)
@@ -225,43 +228,33 @@ def _create_save_settings_tool(path: str) -> LLMTool:
 COORDINATOR_PROMPT = """You are a strict coordinator for 3D printing parameters.
 
 Mandatory sequence:
-1) Call EXACTLY once send_to_agent with agent_id "{tuner_id}" sending JSON {"hardness": <number>, "material": "<text>"}.
+1) Call EXACTLY once send_to_agent with agent_id "{tuner_id}" sending JSON {{"hardness": <number>, "material": "<text>"}}.
 2) With the tuner response (array [speed, layer_height, extruder_temperature, bed_temperature]), call send_to_agent with agent_id "{validator_id}" sending an object with those 4 fields.
-3) If validator responds {"ok": true}, call the save_settings tool with the 6 fields (hardness, material, speed, layer_height, extruder_temperature, bed_temperature) and then reply to the user with the save message. Finish with <TASK_COMPLETE>.
-4) If validator responds {"ok": false}, you may try ONE second call to the tuner adjusting "hardness" by ±10 as appropriate, validate again and if valid, save and finish. If still invalid, report the reasons and finish with <TASK_COMPLETE>.
+3) If validator responds {{"ok": true}}, call the save_settings tool with the 6 fields (hardness, material, speed, layer_height, extruder_temperature, bed_temperature) and then reply to the user with the save message. Finish with <TASK_COMPLETE>.
+4) If validator responds {{"ok": false}}, you may try ONE second call to the tuner adjusting "hardness" by ±10 as appropriate, validate again and if valid, save and finish. If still invalid, report the reasons and finish with <TASK_COMPLETE>.
 
 Do not repeat steps outside of the above or call more tools than indicated.
 """
 
 
-async def main():
+async def main(args):
     """Demo entry point: configure LLM/provider, create agents and execute the flow."""
     print("=" * 60)
     print("3D Printing Parameters Coordinator Example")
     print("=" * 60)
     print()
 
-    load_env_vars()
-    xmpp_server = os.environ.get("XMPP_SERVER", "localhost")
-
-    model = os.environ.get("LLM_MODEL")
-    if not model:
-        raise SystemExit("LLM_MODEL is not set — copy .env.example to .env and configure it.")
+    xmpp_server = "localhost"
 
     print("Configuration:")
-    print(f"  XMPP Server: {xmpp_server}")
-    print(f"  LLM Model: {model}")
+    print(f"  LLM Model: {args.model}")
     print(f"  Model file: {MODEL_PATH}")
     print()
 
     results_path = _get_results_save_path()
 
     # LLM Provider (low temperature to follow instructions precisely)
-    provider = LLMProvider(
-        model=model,
-        temperature=0.1,
-        timeout=120.0,
-    )
+    provider = make_provider(args, temperature=0.1, timeout=120.0)
 
     print("Creating agents...")
 
@@ -349,7 +342,6 @@ Please generate suitable parameters, validate that they are correct, and save th
             print("=" * 60)
         except asyncio.TimeoutError:
             print("\nTimeout reached. Check that:")
-            print("  • The SPADE server is running (spade run)")
             print("  • The LLM provider is accessible and the model is available")
             print("  • The network is operational")
 
@@ -371,7 +363,7 @@ Please generate suitable parameters, validate that they are correct, and save th
 
 if __name__ == "__main__":
     try:
-        spade.run(main())
+        spade.run(main(parse_args()), embedded_xmpp_server=True)
     except KeyboardInterrupt:
         print("\n\nCancelled by user")
     except Exception as e:

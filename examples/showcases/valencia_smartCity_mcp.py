@@ -7,14 +7,14 @@ An LLM agent with access to real-time Valencia city data via MCP:
 - Valenbisi bike availability
 - Air quality
 
-Setup:
-  1. Install uv: https://docs.astral.sh/uv/getting-started/installation/
-  2. cp .env.example .env  (fill in LLM_MODEL and VALENCIA_MCP_PATH)
-  3. spade run             (in a separate terminal)
-  4. python examples/valencia_smartCity_mcp.py
+Needs uv (https://docs.astral.sh/uv/getting-started/installation/).
 
-The Valencia Smart City MCP server runs automatically from GitHub (requires uv).
-Set VALENCIA_MCP_PATH in .env to use a local clone instead.
+Run it::
+
+    python examples/showcases/valencia_smartCity_mcp.py --model openai/gpt-4o-mini
+
+The Valencia Smart City MCP server runs automatically from GitHub (with uv).
+Give --mcp-path (or VALENCIA_MCP_PATH) to use a local clone instead.
 """
 
 import os
@@ -24,23 +24,24 @@ from rich import box
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
+from showcase_utils import make_provider, parse_args
 
 from spade_llm.agent import ChatAgent, LLMAgent
 from spade_llm.mcp import StdioServerConfig
-from spade_llm.providers import LLMProvider
-from spade_llm.utils import load_env_vars
-
-load_env_vars()
-
-LLM_MODEL = os.environ.get("LLM_MODEL")
-if not LLM_MODEL:
-    raise SystemExit("LLM_MODEL is not set — copy .env.example to .env and configure it.")
-LOCAL_MCP_PATH = os.environ.get("VALENCIA_MCP_PATH")
 
 console = Console()
 
 
-async def main():
+def add_options(parser):
+    parser.add_argument(
+        "--mcp-path",
+        default=os.environ.get("VALENCIA_MCP_PATH"),
+        help="local clone of valencia_smart_city_mcp.py (default: VALENCIA_MCP_PATH, or run it from GitHub)",
+    )
+
+
+async def main(args):
+    local_mcp_path = args.mcp_path
     console.print("\n")
     console.print(
         Panel(
@@ -50,15 +51,13 @@ async def main():
         )
     )
 
-    xmpp_server = os.environ.get("XMPP_SERVER", "localhost")
-
-    llm_jid = f"llm_agent@{xmpp_server}"
+    llm_jid = "llm_agent@localhost"
     llm_password = "llm_pass"
 
     # Valencia Smart City MCP server configuration
     console.print("\n[cyan]MCP Server Configuration[/cyan]")
 
-    if not LOCAL_MCP_PATH:
+    if not local_mcp_path:
         # Option 1: Run directly from GitHub (recommended)
         valencia_mcp = StdioServerConfig(
             name="ValenciaSmart",
@@ -76,14 +75,14 @@ async def main():
         # For users who prefer to clone the repository manually:
         # git clone https://github.com/olafmeneses/SmartCityMCP.git
         valencia_mcp = StdioServerConfig(
-            name="ValenciaSmart", command="uv", args=["run", LOCAL_MCP_PATH], cache_tools=True
+            name="ValenciaSmart", command="uv", args=["run", local_mcp_path], cache_tools=True
         )
-        console.print(f"   [green]✓[/green] Valencia Smart City MCP configured (running from {LOCAL_MCP_PATH})")
+        console.print(f"   [green]✓[/green] Valencia Smart City MCP configured (running from {local_mcp_path})")
 
     # Create provider
     console.print("\n[cyan]Initializing LLM Provider...[/cyan]")
-    provider = LLMProvider(model=LLM_MODEL)
-    console.print(f"   [green]✓[/green] Provider ready: {LLM_MODEL}")
+    provider = make_provider(args)
+    console.print(f"   [green]✓[/green] Provider ready: {args.model}")
 
     # Create LLM agent with MCP
     console.print("\n[cyan]Starting agents...[/cyan]")
@@ -99,7 +98,7 @@ async def main():
     console.print(f"   [green]✓[/green] LLM agent started: {llm_jid}")
 
     # Human agent setup
-    human_jid = f"human@{xmpp_server}"
+    human_jid = "human@localhost"
     human_password = "human_pass"
 
     # Rich console display callback with markdown support
@@ -157,4 +156,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    spade.run(main())
+    spade.run(main(parse_args(add_options)), embedded_xmpp_server=True)

@@ -2,36 +2,29 @@
 RAG System Example with ChromaDB
 
 Demonstrates core RAG components: document indexing, semantic search, and deletion.
-Runs standalone (no SPADE server required).
+It only needs an embedding model (no agents, no chat LLM).
 
-Setup:
-  1. pip install 'spade_llm[chroma]'
-  2. cp .env.example .env  (fill in EMBEDDING_MODEL)
-  3. python examples/rag_system_ollama_chroma.py
+Needs: pip install 'spade_llm[chroma]'
+
+Run it::
+
+    python examples/showcases/rag_system_ollama_chroma.py --embedding-model ollama/nomic-embed-text --base-url http://localhost:11434
 """
 
 import asyncio
-import os
 
 from rich.console import Console
 from rich.panel import Panel
 from rich.rule import Rule
 from rich.table import Table
+from showcase_utils import make_embedding_provider, parse_args
 
-from spade_llm.providers import LLMProvider
 from spade_llm.rag import (
     Chroma,
     Document,
     RecursiveCharacterTextSplitter,
     VectorStoreRetriever,
 )
-from spade_llm.utils import load_env_vars
-
-load_env_vars()
-
-EMBEDDING_MODEL = os.environ.get("EMBEDDING_MODEL")
-if not EMBEDDING_MODEL:
-    raise SystemExit("EMBEDDING_MODEL is not set — copy .env.example to .env and configure it.")
 
 console = Console()
 
@@ -148,14 +141,11 @@ async def demonstrate_document_management(vector_store: Chroma):
     console.print(f"   [blue]Documents after deletion:[/blue] {count_after}")
 
 
-async def main():
+async def main(args):
     """Run the RAG system demonstration."""
     console.print(Panel("[bold cyan]SPADE-LLM RAG System Example[/bold cyan]", expand=False, border_style="cyan"))
 
-    embedding_provider = LLMProvider(
-        model=EMBEDDING_MODEL,
-        timeout=60,
-    )
+    embedding_provider = make_embedding_provider(args, timeout=60)
 
     vector_store = Chroma(collection_name="rag_example", embedding_fn=embedding_provider.get_embeddings)
 
@@ -177,8 +167,7 @@ async def main():
         console.print(
             Panel(
                 f"[green]Indexed {len(documents)} documents ({len(chunks)} chunks)[/green]\n"
-                f"   [bold]Model:[/] {EMBEDDING_MODEL}\n"
-                f"   [bold]Provider:[/] Ollama",
+                f"   [bold]Model:[/] {args.embedding_model}",
                 title="[bold green]Setup Complete[/bold green]",
                 expand=False,
                 border_style="green",
@@ -205,7 +194,9 @@ async def main():
 
     except Exception as e:
         console.print(f"\n[bold red]Error: {e}[/bold red]")
-        console.print("[yellow]Check that the embedding provider is reachable and EMBEDDING_MODEL is correct.[/yellow]")
+        console.print(
+            "[yellow]Check that the embedding provider is reachable and --embedding-model is correct.[/yellow]"
+        )
 
     finally:
         console.print("\n[blue]Cleaning up...[/blue]")
@@ -213,4 +204,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(main(parse_args(needs_model=False, embeddings=True)))

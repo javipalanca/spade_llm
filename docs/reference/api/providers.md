@@ -133,22 +133,49 @@ async def get_tool_calls(
 
 Get tool calls only.
 
+#### stream_llm_response()
+
+Like `get_llm_response()`, calling `on_text(text)` with each piece of the answer as the
+model writes it (see [Streaming](../../guides/streaming.md)).
+
+```python
+response = await provider.stream_llm_response(context, conversation_id="c1", on_text=print)
+```
+
+The result of `get_llm_response()` and `stream_llm_response()` also has `usage`
+(`input_tokens`, `output_tokens`, `total_tokens`), `cost` (USD, `None` when the model
+has no known price), `response_model`, `response_id` and `finish_reason`.
+
+## ScriptedProvider
+
+A provider with scripted answers, for tests and examples (see [Testing agents](../../guides/testing.md)).
+
+::: spade_llm.providers.scripted.ScriptedProvider
+    options:
+      members: false
+
+::: spade_llm.providers.scripted.tool_call
+
 ## BaseProvider
 
 Abstract base class for custom providers.
 
 ```python
-from spade_llm.providers.base_provider import LLMProvider as BaseProvider
+from spade_llm.providers import BaseLLMProvider
 
-class CustomProvider(BaseProvider):
-    async def get_llm_response(self, context, tools=None):
+class CustomProvider(BaseLLMProvider):
+    async def get_llm_response(self, context, tools=None, conversation_id=None, output_schema=None):
         """Implement custom LLM integration."""
+        prompt = context.get_prompt(conversation_id)
         # Your implementation
         return {
-            'text': "Response from custom provider",
-            'tool_calls': []
+            "text": "Response from custom provider",
+            "tool_calls": [],
+            "usage": {"input_tokens": 10, "output_tokens": 5},  # optional
         }
 ```
+
+To stream, set `supports_streaming = True` and implement `stream_llm_response()`.
 
 ## Provider Configuration
 

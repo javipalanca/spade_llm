@@ -7,7 +7,11 @@ Complete API documentation for SPADE_LLM components.
 - **[Agent](api/agent.md)** - LLMAgent and ChatAgent classes
 - **[Behaviour](api/behaviour.md)** - LLMBehaviour implementation
 - **[Providers](api/providers.md)** - LLM provider interfaces
-- **[Tools](api/tools.md)** - Tool system and LLMTool class
+- **[Tools](api/tools.md)** - Tool system: `@tool`, `ToolContext` and `LLMTool`
+- **[Hooks](api/hooks.md)** - Callbacks around messages, LLM calls and tool calls
+- **[Interrupts](api/interrupts.md)** - Pausing conversations until a person answers
+- **[Persistence](api/persistence.md)** - Conversation stores
+- **[Observability](api/observability.md)** - Usage, cost and OpenTelemetry tracing
 - **[Memory](api/memory.md)** - Memory system API for agent learning and persistence
 - **[Human Interface](api/human-interface.md)** - Human-in-the-loop API and integration
 - **[Guardrails](api/guardrails.md)** - Content filtering and safety controls

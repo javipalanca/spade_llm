@@ -7,13 +7,19 @@ A 4-agent workflow that:
 3. Asks a human expert for email confirmation (human-in-the-loop)
 4. Sends the summary via Gmail MCP
 
-Setup:
-  1. cp .env.example .env  (fill in LLM_MODEL, GITHUB_MCP_URL, NOTION_MCP_URL, GMAIL_MCP_URL)
-  2. Start the human expert interface: python -m spade_llm.human_interface.web_server
-  3. spade run             (in a separate terminal)
-  4. python examples/github_issues_monitor_complex.py
+Needs GITHUB_MCP_URL, NOTION_MCP_URL and GMAIL_MCP_URL in the environment (or
+.env, see .env.example): get them from composio.dev after connecting your GitHub,
+Notion and Gmail accounts.
 
-Obtain MCP URLs from composio.dev after connecting your GitHub, Notion, and Gmail accounts.
+Run it::
+
+    python examples/showcases/github_issues_monitor_complex.py --model openai/gpt-4o-mini
+
+The human expert answers from the web interface
+(python -m spade_llm.human_interface.web_server), which connects to the XMPP
+server with WebSocket. The embedded XMPP server has no WebSocket: to answer as
+the expert, run an XMPP server with WebSocket (Prosody, ejabberd, Openfire...)
+and give its domain with --domain.
 """
 
 import asyncio
@@ -22,13 +28,12 @@ import os
 from typing import Any, Dict
 
 import spade
+from showcase_utils import make_provider, parse_args
 
 from spade_llm.agent import ChatAgent, LLMAgent
 from spade_llm.guardrails.base import Guardrail, GuardrailAction, GuardrailResult
 from spade_llm.mcp import StreamableHttpServerConfig
-from spade_llm.providers import LLMProvider
 from spade_llm.tools import HumanInTheLoopTool
-from spade_llm.utils import load_env_vars
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -268,31 +273,31 @@ class GitHubOnlyGuardrail(Guardrail):
             )
 
 
-async def main():
-    """Main function of the GitHub Issues Monitor example."""
+def add_options(parser):
+    parser.add_argument(
+        "--domain",
+        help="XMPP domain of an XMPP server with WebSocket, for the human expert (default: an embedded XMPP server)",
+    )
 
-    load_env_vars()
+
+async def main(args):
+    """Main function of the GitHub Issues Monitor example."""
 
     print("=== GitHub Issues/PRs Monitor ===")
 
-    xmpp_server = os.environ.get("XMPP_SERVER", "localhost")
-
-    model = os.environ.get("LLM_MODEL")
-    if not model:
-        raise SystemExit("LLM_MODEL is not set — copy .env.example to .env and configure it.")
+    xmpp_server = args.domain or "localhost"
 
     # MCP server URLs - configure in .env (see .env.example)
     github_mcp_url = os.environ.get("GITHUB_MCP_URL")
     notion_mcp_url = os.environ.get("NOTION_MCP_URL")
     gmail_mcp_url = os.environ.get("GMAIL_MCP_URL")
     if not all([github_mcp_url, notion_mcp_url, gmail_mcp_url]):
-        raise ValueError("GITHUB_MCP_URL, NOTION_MCP_URL, and GMAIL_MCP_URL must be set. See .env.example for details.")
+        raise SystemExit(
+            "GITHUB_MCP_URL, NOTION_MCP_URL and GMAIL_MCP_URL must be set (in the environment or .env, see .env.example)."
+        )
 
     # 3. DECLARE THE PROVIDER
-    provider = LLMProvider(
-        model=model,
-        temperature=0.7,
-    )
+    provider = make_provider(args, temperature=0.7)
 
     # MCP Server configurations
     github_mcp = StreamableHttpServerConfig(
@@ -337,7 +342,7 @@ async def main():
     analyzer_password = "analyzer_pass"
     notion_password = "notion_pass"
     email_password = "email_pass"
-    print("✓ Using auto-registration with built-in server")
+    print(f"✓ XMPP server: {xmpp_server}" + ("" if args.domain else " (embedded)"))
 
     # Create guardrails and tools
     input_guardrails = [GitHubOnlyGuardrail()]
@@ -449,4 +454,5 @@ async def main():
 
 
 if __name__ == "__main__":
-    spade.run(main())
+    args = parse_args(add_options)
+    spade.run(main(args), embedded_xmpp_server=not args.domain)

@@ -6,7 +6,8 @@ Comprehensive guides for SPADE_LLM features and concepts.
 
 - **[Architecture](architecture.md)** - System components and design
 - **[Providers](providers.md)** - LLM provider configuration and usage
-- **[Tools System](tools-system.md)** - Function calling and tool integration
+- **[Tools System](tools-system.md)** - Function calling: `@tool`, validation and tool context
+- **[Hooks](hooks.md)** - Callbacks before and after each message, LLM call and tool call
 - **[Structured Output](structured-output.md)** - Type-safe structured responses with Pydantic schemas
 - **[RAG System](rag-system.md)** - Retrieval-Augmented Generation with multi-agent collaboration
 - **[Context Management](context-management.md)** - Advanced context control and message management
@@ -15,7 +16,11 @@ Comprehensive guides for SPADE_LLM features and concepts.
 - **[Coordinator Agent](coordinator-agent.md)** - Organizational orchestration with shared context and routing
 - **[Conversations](conversations.md)** - Conversation lifecycle and management
 - **[MCP](mcp.md)** - Model context protocol integration
-- **[Human-in-the-Loop](human-in-the-loop.md)** - Human expert consultation and workflows
+- **[Human-in-the-Loop](human-in-the-loop.md)** - Human experts, interrupts and tool approvals
+- **[Persistence](persistence.md)** - Conversations that survive restarts (SQLite, Redis)
+- **[Streaming](streaming.md)** - Answers shown while the LLM writes them
+- **[Observability](observability.md)** - Tokens, cost and distributed OpenTelemetry traces
+- **[Testing Agents](testing.md)** - Tests without an LLM with `ScriptedProvider`
 - **[Guardrails](guardrails.md)** - Content filtering and safety controls
 - **[Routing](routing.md)** - Message routing and multi-agent workflows
 

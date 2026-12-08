@@ -75,8 +75,32 @@ keywords: SPADE-LLM, multi-agent systems, large language models, OpenAI, GPT, Ol
 
   <div class="feature-card">
     <div class="feature-icon">⚡</div>
-    <h3>Advanced Tool System</h3>
-    <p>Function calling with async execution, human-in-the-loop workflows, and LangChain integration.</p>
+    <h3>Tools from Python Functions</h3>
+    <p><code>@tool</code> builds the schema from type hints and docstrings and validates the arguments. Parallel calls, LangChain and MCP tools.</p>
+  </div>
+
+  <div class="feature-card">
+    <div class="feature-icon">🪝</div>
+    <h3>Hooks</h3>
+    <p>Callbacks before and after each message, LLM call and tool call: logging, caching, policies and budgets.</p>
+  </div>
+
+  <div class="feature-card">
+    <div class="feature-icon">🙋</div>
+    <h3>Human-in-the-Loop</h3>
+    <p>Tools that ask a person or need approval pause the conversation until the answer arrives, even after a restart.</p>
+  </div>
+
+  <div class="feature-card">
+    <div class="feature-icon">💾</div>
+    <h3>Durable Conversations</h3>
+    <p>Conversations saved in SQLite or Redis survive restarts. Answers can be streamed while the LLM writes them.</p>
+  </div>
+
+  <div class="feature-card">
+    <div class="feature-icon">🔭</div>
+    <h3>Observability</h3>
+    <p>Tokens and cost per conversation, and OpenTelemetry GenAI traces that follow the messages across agents and machines.</p>
   </div>
 
   <div class="feature-card">
@@ -194,6 +218,11 @@ if __name__ == "__main__":
 - **[Architecture](guides/architecture.md)** - SPADE_LLM general structure
 - **[Providers](guides/providers.md)** - LLM provider configuration
 - **[Tools System](guides/tools-system.md)** - Function calling capabilities
+- **[Hooks](guides/hooks.md)** - Callbacks around messages, LLM calls and tool calls
+- **[Human-in-the-Loop](guides/human-in-the-loop.md)** - Interrupts and tool approvals
+- **[Persistence](guides/persistence.md)** - Conversations that survive restarts
+- **[Streaming](guides/streaming.md)** - Answers shown while the LLM writes them
+- **[Observability](guides/observability.md)** - Tokens, cost and distributed traces
 - **[Memory System](guides/memory.md)** - Agent learning and conversation continuity
 - **[Context Management](guides/context-management.md)** - Context control and message management
 - **[Conversations](guides/conversations.md)** - Conversation lifecycle and management
@@ -209,12 +238,7 @@ if __name__ == "__main__":
 
 ## Examples
 
-Explore the [examples directory](https://github.com/javipalanca/spade_llm/tree/main/examples) for complete working examples:
+The [examples directory](https://github.com/javipalanca/spade_llm/tree/main/examples) has a
+[step-by-step series](reference/examples.md) (`01_hello.py` ... `10_distributed.py`) that runs
+without an LLM or an XMPP server, and bigger showcases with real LLMs and services.
 
-- **`multi_provider_chat.py`** - Chat with different LLM providers
-- **`ollama_with_tools.py`** - Local models with tool calling
-- **`guardrails.py`** - Content filtering and safety controls
-- **`langchain_tools.py`** - LangChain tool integration
-- **`rag_system_ollama_chroma.py`** - Complete RAG system demonstration
-- **`rag_vs_no_rag_demo.py`** - Comparison of responses with and without RAG
-- **`valencia_multiagent_trip_planner.py`** - Multi-agent workflow

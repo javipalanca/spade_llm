@@ -1,23 +1,20 @@
 """
 Tool Calling Example
 
-Demonstrates tool calling with SPADE agents.
+Demonstrates tool calling with SPADE agents and a local model (Ollama).
 
-Setup:
-  1. cp .env.example .env  (fill in LLM_MODEL)
-  2. spade run  (in a separate terminal)
-  3. python examples/ollama_with_tools.py
+Run it (with a model that supports tools)::
+
+    python examples/showcases/ollama_with_tools.py --model ollama/llama3.2 --base-url http://localhost:11434
 """
 
-import os
 from datetime import datetime
 
 import spade
+from showcase_utils import make_provider, parse_args
 
 from spade_llm.agent import ChatAgent, LLMAgent
-from spade_llm.providers import LLMProvider
 from spade_llm.tools import LLMTool
-from spade_llm.utils import load_env_vars
 
 
 # Simple tool functions
@@ -37,14 +34,8 @@ def get_weather(city: str) -> str:
     return weather_data.get(city.lower(), f"No data for {city}")
 
 
-async def main():
-    load_env_vars()
+async def main(args):
     print("=== Tool Calling Example ===\n")
-
-    model = os.environ.get("LLM_MODEL")
-    if not model:
-        raise SystemExit("LLM_MODEL is not set — copy .env.example to .env and configure it.")
-    xmpp_server = os.environ.get("XMPP_SERVER", "localhost")
 
     tools = [
         LLMTool(
@@ -68,24 +59,24 @@ async def main():
     ]
 
     llm_agent = LLMAgent(
-        jid=f"llm_agent@{xmpp_server}",
+        jid="llm_agent@localhost",
         password="llm_pass",
-        provider=LLMProvider(model=model),
+        provider=make_provider(args),
         system_prompt="You are a helpful assistant. Use tools to answer questions about time and weather.",
         tools=tools,
     )
 
     await llm_agent.start()
-    print(f"LLM agent started: llm_agent@{xmpp_server}")
+    print("LLM agent started: llm_agent@localhost")
 
     chat = ChatAgent(
-        jid=f"user@{xmpp_server}",
+        jid="user@localhost",
         password="user_pass",
-        target_agent_jid=f"llm_agent@{xmpp_server}",
+        target_agent_jid="llm_agent@localhost",
     )
 
     await chat.start()
-    print(f"Chat agent started: user@{xmpp_server}")
+    print("Chat agent started: user@localhost")
 
     print("\nTry: 'What time is it?' or 'Weather in Madrid'")
     print("Type 'exit' to quit.\n")
@@ -98,4 +89,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    spade.run(main())
+    spade.run(main(parse_args()), embedded_xmpp_server=True)

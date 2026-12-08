@@ -16,11 +16,20 @@ from .guardrails import (
     OutputGuardrail,
     RegexGuardrail,
 )
+from .hooks import AgentHooks, CallbackContext, ModelRequest
+from .interrupts import Interrupt
 from .memory import AgentInteractionMemory, AgentMemoryTool
-from .providers import LLMProvider
+from .persistence import (
+    ConversationStore,
+    InMemoryConversationStore,
+    RedisConversationStore,
+    SQLiteConversationStore,
+)
+from .providers import LLMProvider, ScriptedProvider, tool_call
 from .routing import RoutingFunction, RoutingResponse
 from .structured_output import ReadyForStructuredOutputTool
-from .tools import HumanInTheLoopTool, LangChainToolAdapter, LLMTool, RetrievalTool
+from .tools import FunctionTool, HumanInTheLoopTool, LangChainToolAdapter, LLMTool, RetrievalTool, ToolContext, tool
+from .usage import Usage
 from .utils import load_env_vars
 from .version import __version__
 
@@ -30,14 +39,29 @@ __all__ = [
     "RetrievalBehaviour",
     "ContextManager",
     "LLMTool",
+    "FunctionTool",
+    "ToolContext",
+    "tool",
     "HumanInTheLoopTool",
+    # Hooks and interrupts
+    "AgentHooks",
+    "CallbackContext",
+    "ModelRequest",
+    "Interrupt",
     "LLMAgent",
     "ChatAgent",
     "CoordinatorAgent",
     "LLMProvider",
+    "ScriptedProvider",
+    "tool_call",
     "load_env_vars",
     "RoutingFunction",
     "RoutingResponse",
+    # Persistence
+    "ConversationStore",
+    "InMemoryConversationStore",
+    "SQLiteConversationStore",
+    "RedisConversationStore",
     # Memory
     "AgentInteractionMemory",
     "AgentMemoryTool",
@@ -59,5 +83,6 @@ __all__ = [
     "LangChainToolAdapter",
     # Structured output
     "ReadyForStructuredOutputTool",
+    "Usage",
     "__version__",
 ]
