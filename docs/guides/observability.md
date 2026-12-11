@@ -1,5 +1,9 @@
 # Observability
 
+!!! tip "See it live"
+    The [LLM inspector](web-inspector.md) of the web interface shows the LLM calls,
+    tool calls, tokens and cost of each conversation while the agent runs.
+
 ## Tokens and cost
 
 Each agent counts the LLM calls, tokens and cost (in USD, from LiteLLM's price list)

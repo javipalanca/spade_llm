@@ -11,6 +11,7 @@ from spade.behaviour import CyclicBehaviour
 from spade.message import Message
 
 from ..context import ContextManager, create_assistant_tool_call_message, create_system_message, create_user_message
+from ..events import preview
 from ..guardrails import (
     GuardrailResult,
     InputGuardrail,
@@ -46,13 +47,19 @@ from ..providers.base_provider import BaseLLMProvider
 from ..routing import RoutingFunction, RoutingResponse
 from ..structured_output import ReadyForStructuredOutputTool
 from ..tools import LLMTool
-from ..tracing import extract_trace_context, inject_trace_context, start_span
+from ..tracing import current_trace_id, extract_trace_context, inject_trace_context, start_span
 from ..usage import Usage
 from ..utils import generate_conversation_id
 from ..utils.conversation_utils import _current_conversation_id
 from ..utils.delegation import Delegated
 from .conversations import ConversationManager, ConversationState
-from .interrupts import ConversationInterrupted, InterruptAnswerTemplate, InterruptManager, original_message
+from .interrupts import (
+    ANSWERED_VIA,
+    ConversationInterrupted,
+    InterruptAnswerTemplate,
+    InterruptManager,
+    original_message,
+)
 from .model_client import ModelClient
 from .tool_runner import ToolRunner
 
@@ -136,6 +143,7 @@ class LLMBehaviour(CyclicBehaviour):
         on_interrupt: Optional[Callable[[PendingInterrupt], None]] = None,
         stream: bool = False,
         stream_interval: float = 0.2,
+        trace: bool = True,
     ):
         """
         Initialize the LLM behaviour.
@@ -186,6 +194,10 @@ class LLMBehaviour(CyclicBehaviour):
                 (the text must be checked before it is sent) or a routing function.
             stream_interval: Seconds between stream messages: the text generated in that time
                 is sent in one message.
+            trace: Publish what the behaviour does (messages, LLM calls, tool calls,
+                guardrails, interrupts...) as ``llm.*`` events in the agent's event bus,
+                where the web interface shows them (see :mod:`spade_llm.events`). Needs a
+                SPADE version with ``agent.events``; with older ones it does nothing.
         """
         super().__init__()
         self.context = context_manager or ContextManager()
@@ -210,10 +222,15 @@ class LLMBehaviour(CyclicBehaviour):
         if stream and output_guardrails:
             logger.warning("Streaming is disabled: the output guardrails must check the answer before it is sent")
         self._hooks: List[Any] = list(hooks or [])
+        self.trace = trace
 
         # The components that do the work
         self.conversations = ConversationManager(
-            self.context, store=conversation_store, max_conversations=max_conversations, on_end=on_conversation_end
+            self.context,
+            store=conversation_store,
+            max_conversations=max_conversations,
+            on_end=on_conversation_end,
+            publish=self.publish,
         )
         self.model = ModelClient(
             llm_provider,
@@ -222,10 +239,15 @@ class LLMBehaviour(CyclicBehaviour):
             send=self._send,
             record_usage=self.conversations.record_usage,
             stream_interval=stream_interval,
+            publish=self.publish,
         )
         self.tool_runner = ToolRunner(self, self.context, self._hooks, parallel=parallel_tool_calls)
         self.interrupts = InterruptManager(
-            self.conversations, send=self._send, interrupt_to=interrupt_to, on_interrupt=on_interrupt
+            self.conversations,
+            send=self._send,
+            interrupt_to=interrupt_to,
+            on_interrupt=on_interrupt,
+            publish=self.publish,
         )
 
         # The requests to other agents waiting for their replies
@@ -243,6 +265,46 @@ class LLMBehaviour(CyclicBehaviour):
     @hooks.setter
     def hooks(self, hooks: List[Any]) -> None:
         self._hooks = self.model.hooks = self.tool_runner.hooks = hooks
+
+    def publish(self, kind: str, /, **data: Any) -> None:
+        """
+        Publish an ``llm.*`` event in the agent's event bus (see :mod:`spade_llm.events`).
+
+        Does nothing when ``trace`` is off, before the behaviour is added to an agent
+        or when the agent has no event bus (SPADE versions before the web extensions).
+        """
+        if not self.trace:
+            return
+        events = getattr(getattr(self, "agent", None), "events", None)
+        if events is None or not hasattr(events, "publish"):
+            return
+        try:
+            if "trace_id" not in data:
+                trace_id = current_trace_id()
+                if trace_id:
+                    data["trace_id"] = trace_id  # links the event to its distributed trace
+            events.publish(kind, **data)
+        except Exception:  # tracing must never break the agent
+            logger.debug("Could not publish the event %s", kind, exc_info=True)
+
+    def _guardrail_trigger(self, stage: str, conversation_id: str) -> Callable[[GuardrailResult], None]:
+        """The ``on_trigger`` of the guardrails: publishes ``llm.guardrail`` and calls the user's callback."""
+
+        def on_trigger(result: GuardrailResult) -> None:
+            metadata = result.metadata if isinstance(result.metadata, dict) else {}
+            self.publish(
+                "llm.guardrail",
+                conversation=conversation_id,
+                stage=stage,
+                guardrail=metadata.get("guardrail"),
+                action=getattr(result.action, "value", str(result.action)),
+                reason=result.reason,
+                content=preview(result.content, 1000) if stage == "input" else None,
+            )
+            if self.on_guardrail_trigger:
+                self.on_guardrail_trigger(result)
+
+        return on_trigger
 
     async def _send(self, msg: Message) -> None:
         # Not ``self.send`` itself: it is looked up on each call (tests replace it)
@@ -294,6 +356,10 @@ class LLMBehaviour(CyclicBehaviour):
         """Start receiving the replies to the requests of this behaviour to other agents."""
         self._reply_receiver = ReplyReceiver(self.requests)
         self.agent.add_behaviour(self._reply_receiver, ReplyTemplate(self.requests))
+        if self.trace:
+            from ..web import install
+
+            install(self.agent)  # the LLM inspector of the web interface
 
     async def on_end(self) -> None:
         """Cancel the messages still being processed when the behaviour ends."""
@@ -389,6 +455,12 @@ class LLMBehaviour(CyclicBehaviour):
 
     async def _process_incoming_message(self, msg: Message, conversation_id: str) -> None:
         """Apply limits and guardrails to a message and answer it with the LLM."""
+        self.publish(
+            "llm.message",
+            conversation=conversation_id,
+            sender=str(msg.sender) if msg.sender else None,
+            body=preview(msg.body),
+        )
         if not await self._accept_message(msg, conversation_id):
             return
 
@@ -396,7 +468,7 @@ class LLMBehaviour(CyclicBehaviour):
             content=msg.body,
             message=msg,
             guardrails=self.input_guardrails,
-            on_trigger=self.on_guardrail_trigger,
+            on_trigger=self._guardrail_trigger("input", conversation_id),
             send_reply=lambda reply: self._send(self._address_reply(reply, msg)),
         )
         if processed_content is None:
@@ -477,7 +549,9 @@ class LLMBehaviour(CyclicBehaviour):
                 f"Hard timeout ({self.hard_timeout}s) reached for conversation {conversation_id}. Sending timeout reply."
             )
             self._close_pending_tool_calls(conversation_id, "the request timed out")
-            self.conversations.end(conversation_id, ConversationState.TIMEOUT)
+            self.conversations.end(
+                conversation_id, ConversationState.TIMEOUT, detail=f"Hard timeout of {self.hard_timeout}s"
+            )
             await self._reply(
                 msg,
                 f"Request timed out after {self.hard_timeout} seconds. Partial results could not be collected in time.",
@@ -488,7 +562,7 @@ class LLMBehaviour(CyclicBehaviour):
     async def _on_error(self, error: Exception, msg: Message, conversation_id: str) -> None:
         logger.exception("Error processing message of conversation %s: %s", conversation_id, error)
         self._close_pending_tool_calls(conversation_id, f"error ({type(error).__name__})")
-        self.conversations.end(conversation_id, ConversationState.ERROR)
+        self.conversations.end(conversation_id, ConversationState.ERROR, detail=f"{type(error).__name__}: {error}")
         # Send an error message without internal details (they are in the log)
         await self._reply(msg, f"Error processing your message ({type(error).__name__}). Please try again later.")
 
@@ -693,7 +767,7 @@ class LLMBehaviour(CyclicBehaviour):
                 content=final_response,
                 original_message=msg,
                 guardrails=self.output_guardrails,
-                on_trigger=self.on_guardrail_trigger,
+                on_trigger=self._guardrail_trigger("output", conversation_id),
             )
 
         self.context.add_assistant_message(final_response, conversation_id)
@@ -739,6 +813,13 @@ class LLMBehaviour(CyclicBehaviour):
         """
         recipients, transform, metadata = self._route(response, original_msg, conversation_id)
         stream_id = self.model.end_stream(conversation_id)
+        self.publish(
+            "llm.response",
+            conversation=conversation_id,
+            recipients=[str(r) for r in recipients],
+            text=preview(transform(response) if transform else response),
+            structured=structured_data is not None,
+        )
         # The answers of a conversation received by handoff say who transferred it
         handoff_from = (self.conversations.states.get(conversation_id) or {}).get("handoff_from")
 
@@ -844,7 +925,8 @@ class LLMBehaviour(CyclicBehaviour):
 
         record["reply_to"] = user
         record["handed_off_to"] = handoff.to
-        self.conversations.end(conversation_id, ConversationState.HANDED_OFF)
+        self.publish("llm.handoff", conversation=conversation_id, to=handoff.to, note=handoff.note)
+        self.conversations.end(conversation_id, ConversationState.HANDED_OFF, detail=f"Transferred to {handoff.to}")
         logger.info("Conversation %s transferred to %s", conversation_id, handoff.to)
 
     def _take_over(self, msg: Message, conversation_id: str, conversation: Dict[str, Any]) -> None:
@@ -948,6 +1030,27 @@ class LLMBehaviour(CyclicBehaviour):
     def is_interrupt_answer(self, msg: Message) -> bool:
         """Whether a message answers a pending interrupt (its thread is the interrupt id)."""
         return self.interrupts.answered_by(msg) is not None
+
+    async def answer_interrupt(self, interrupt_id: str, answer: str, via: str = "api") -> bool:
+        """
+        Answer a pending interrupt on behalf of whoever was asked (e.g. from the web
+        interface): the conversation resumes as if they had answered.
+
+        Args:
+            interrupt_id: The interrupt (see :meth:`get_pending_interrupts`).
+            answer: The answer (for an approval, ``"yes"`` approves it).
+            via: Where the answer comes from (in the ``llm.interrupt.answered`` event).
+
+        Returns:
+            Whether the interrupt was waiting for an answer.
+        """
+        pending = self.interrupts.pending.get(interrupt_id)
+        if pending is None:
+            return False
+        msg = Message(to=self._own_jid(), sender=pending.to, thread=interrupt_id, body=answer)
+        msg.set_metadata(ANSWERED_VIA, via)
+        await self.enqueue(msg)
+        return True
 
     def get_pending_interrupts(self, conversation_id: Optional[str] = None) -> List[PendingInterrupt]:
         """The interrupts waiting for an answer (of a conversation, or all)."""

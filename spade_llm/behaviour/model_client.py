@@ -8,6 +8,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from spade.message import Message
 
 from ..context import ContextManager
+from ..events import Publisher, no_publish, preview, tool_calls_info
 from ..hooks import CallbackContext, ModelRequest, run_after_hooks, run_before_hooks
 from ..providers.base_provider import BaseLLMProvider
 from ..tools import LLMTool
@@ -76,8 +77,11 @@ class ModelClient:
         send: SendFunction,
         record_usage: UsageRecorder,
         stream_interval: float = 0.2,
+        publish: Publisher = no_publish,
     ):
         self.provider = provider
+        #: Publishes the ``llm.model.*`` events (see :mod:`spade_llm.events`)
+        self.publish = publish
         self.context = context
         self.hooks = hooks
         self.send = send
@@ -107,11 +111,54 @@ class ModelClient:
         """
         request = ModelRequest(tools=list(tools or []), output_schema=output_schema, iteration=iteration)
         response = await run_before_hooks(self.hooks, "before_model", ctx, request)
+        model = getattr(self.provider, "model", None)
+        source = "hook"
+        start = time.monotonic()
         if response is None:
-            response = await self._traced_call(ctx, request, stream_to)
+            source = "provider"
+            self.publish(
+                "llm.model.request",
+                conversation=ctx.conversation_id,
+                iteration=iteration,
+                model=model,
+                tools=[tool.name for tool in request.tools],
+                messages=len(self.context.get_conversation_history(ctx.conversation_id)),
+                structured=getattr(request.output_schema, "__name__", None),
+                stream=stream_to is not None,
+            )
+            try:
+                response = await self._traced_call(ctx, request, stream_to)
+            except Exception as e:
+                self.publish(
+                    "llm.model.error",
+                    conversation=ctx.conversation_id,
+                    iteration=iteration,
+                    model=model,
+                    error=f"{type(e).__name__}: {e}",
+                    duration_ms=round((time.monotonic() - start) * 1000),
+                )
+                raise
             usage = response.get("usage") or {}
             self.record_usage(ctx.conversation_id, usage, response.get("cost"))
-        return await run_after_hooks(self.hooks, "after_model", ctx, response)
+        response = await run_after_hooks(self.hooks, "after_model", ctx, response)
+        usage = response.get("usage") or {}
+        self.publish(
+            "llm.model.response",
+            conversation=ctx.conversation_id,
+            iteration=iteration,
+            model=response.get("response_model") or model,
+            source=source,
+            text=preview(response.get("text")),
+            structured=preview(response.get("structured")),
+            reasoning=preview(response.get("reasoning")),
+            tool_calls=tool_calls_info(response.get("tool_calls")),
+            input_tokens=usage.get("input_tokens"),
+            output_tokens=usage.get("output_tokens"),
+            cost=response.get("cost"),
+            finish_reason=response.get("finish_reason"),
+            duration_ms=round((time.monotonic() - start) * 1000),
+        )
+        return response
 
     async def _traced_call(
         self, ctx: CallbackContext, request: ModelRequest, stream_to: Optional[str]

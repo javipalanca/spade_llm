@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0] - 2026-12-11
+
+### Added
+
+- **LLM inspector** in the web interface of the agents (with SPADE 4.3 or later): the model, tools, guardrails, hooks and settings of each `LLMBehaviour`; each conversation step by step (messages, LLM calls with tokens, cost and time, tool calls with arguments and results, guardrails, interrupts, handoffs, answers); the context the LLM sees; the tokens and cost; and the questions waiting for an answer, which can be answered from the page. A card in the dashboard and a panel in the page of each `LLMBehaviour`. `LLMAgent` adds it by itself; an `LLMBehaviour` adds it when it starts. JSON API under `/spade/api/llm`.
+- **`llm.*` events** in the event bus of the agent (`agent.events`): `llm.message`, `llm.guardrail`, `llm.model.request`, `llm.model.response`, `llm.model.error`, `llm.tool.call`, `llm.tool.result`, `llm.interrupt`, `llm.interrupt.answered`, `llm.handoff`, `llm.response` and `llm.conversation` (see `spade_llm.events`). `trace=False` in `LLMAgent` and `LLMBehaviour` turns them off. Nothing is published with an older SPADE.
+- `LLMBehaviour.answer_interrupt(interrupt_id, answer)`: answer a pending interrupt on behalf of the person who was asked.
+- The results of guardrails say which guardrail gave them (`metadata["guardrail"]`).
+- Example `18_web_inspector.py`.
+- The `llm.*` events carry the `trace_id` of their OpenTelemetry trace, and the inspector shows the traces of each conversation, as links with `SPADE_TRACE_URL` (or `trace_url` of the web interface). New `spade_llm.tracing.current_trace_id()`.
+- The multi-agent examples start their agents together, at a barrier (`spade.start_agents(agents, barrier=True)`, SPADE 4.3), with `start_together()` of `examples/example_utils.py`: no agent talks to one that has not started yet. An `LLMAgent` at a barrier does not call its LLM until all the agents have started; the messages that arrive meanwhile are answered then.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added

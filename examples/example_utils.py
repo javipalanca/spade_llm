@@ -18,9 +18,12 @@ machine, an OpenAI-compatible proxy...::
 """
 
 import argparse
+import inspect
 import os
 import sys
 from typing import Any, Iterable, Optional
+
+import spade
 
 from spade_llm import ScriptedProvider
 from spade_llm.providers import BaseLLMProvider, LLMProvider
@@ -84,3 +87,16 @@ def make_provider(script: Iterable[Any] = (), default: Any = "OK", stream_delay:
 
 def quiet(body: str, sender: str) -> None:
     """A ``display_callback`` for ChatAgent that shows nothing (the examples print the answers)."""
+
+
+async def start_together(*agents: Any) -> None:
+    """
+    Start the agents together, at a barrier: none of them begins (or talks to another
+    one) until all of them have started, so no message goes to an agent that does not
+    exist yet. It needs SPADE 4.3; with older versions, the agents start in order.
+    """
+    if "barrier" in inspect.signature(spade.start_agents).parameters:
+        await spade.start_agents(list(agents), barrier=True)
+    else:  # SPADE 4.2
+        for agent in agents:
+            await agent.start()

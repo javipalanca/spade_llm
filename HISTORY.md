@@ -3,6 +3,14 @@
 The most important changes of each version. All the details are in the
 [changelog](CHANGELOG.md).
 
+## [0.5.0] - 2026-12-11
+
+- **LLM inspector** in the web interface of SPADE 4.3+: each conversation step by step (LLM
+  calls, tool calls, guardrails, questions), tokens and cost, and the questions waiting for an
+  answer, answered from the page. Built on the new `llm.*` events of `agent.events`.
+- Links from each conversation of the inspector to its OpenTelemetry traces (`SPADE_TRACE_URL`).
+- The multi-agent examples start their agents together, at a barrier (SPADE 4.3+).
+
 ## [0.4.0] - 2026-12-08
 
 - **Multi-agent patterns**: agents as tools of an LLM (`AgentTool`), handoffs and swarms

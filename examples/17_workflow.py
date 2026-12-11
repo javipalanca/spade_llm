@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 import spade
-from example_utils import choose_llm, make_provider, quiet
+from example_utils import choose_llm, make_provider, quiet, start_together
 
 from spade_llm import (
     AgentStep,
@@ -121,8 +121,7 @@ async def main():
     store = SQLiteConversationStore(str(Path(tempfile.mkdtemp()) / "workflows.db"))
     blog = WorkflowAgent("blog@localhost", "secret", blog_workflow(store))
     user = ChatAgent("user@localhost", "secret", target_agent_jid="blog@localhost", display_callback=quiet)
-    for agent in (researcher, writer, critic, translator, blog, user):
-        await agent.start()
+    await start_together(researcher, writer, critic, translator, blog, user)
 
     print("user > SPADE agents and XMPP")
     print(f"blog > {await user.ask('SPADE agents and XMPP', timeout=120)}")

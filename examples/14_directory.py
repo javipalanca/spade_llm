@@ -13,7 +13,7 @@ Run it::
 """
 
 import spade
-from example_utils import choose_llm, make_provider, quiet
+from example_utils import choose_llm, make_provider, quiet, start_together
 
 from spade_llm import ChatAgent, LLMAgent, discovery_tools, tool, tool_call
 
@@ -59,8 +59,7 @@ async def main():
         directory=True,
     )
     user = ChatAgent("user@localhost", "secret", target_agent_jid="assistant@localhost", display_callback=quiet)
-    for agent in (weather, translator, assistant, user):
-        await agent.start()
+    await start_together(weather, translator, assistant, user)
 
     print("The directory:")
     for card in await assistant.find_agents():
