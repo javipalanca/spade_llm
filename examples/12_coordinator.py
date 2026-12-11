@@ -13,7 +13,7 @@ Run it::
 """
 
 import spade
-from example_utils import choose_llm, make_provider, quiet
+from example_utils import choose_llm, make_provider, quiet, start_together
 
 from spade_llm import ChatAgent, CoordinatorAgent, LLMAgent, tool_call
 
@@ -59,8 +59,7 @@ async def main():
         ),
     )
     user = ChatAgent("user@localhost", "secret", target_agent_jid="coordinator@localhost", display_callback=quiet)
-    for agent in (researcher, writer, coordinator, user):
-        await agent.start()
+    await start_together(researcher, writer, coordinator, user)
 
     print(f"user        > {REQUEST}")
     print(f"coordinator > {await user.ask(REQUEST)}")

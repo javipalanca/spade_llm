@@ -10,6 +10,7 @@
 - The results of guardrails say which guardrail gave them (`metadata["guardrail"]`).
 - Example `18_web_inspector.py`.
 - The `llm.*` events carry the `trace_id` of their OpenTelemetry trace, and the inspector shows the traces of each conversation, as links with `SPADE_TRACE_URL` (or `trace_url` of the web interface). New `spade_llm.tracing.current_trace_id()`.
+- The multi-agent examples start their agents together, at a barrier (`spade.start_agents(agents, barrier=True)`, SPADE 4.3), with `start_together()` of `examples/example_utils.py`: no agent talks to one that has not started yet. An `LLMAgent` at a barrier does not call its LLM until all the agents have started; the messages that arrive meanwhile are answered then.
 
 ## [0.4.0] - 2026-12-08
 

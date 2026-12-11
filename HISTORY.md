@@ -9,6 +9,7 @@ The most important changes of each version. All the details are in the
   calls, tool calls, guardrails, questions), tokens and cost, and the questions waiting for an
   answer, answered from the page. Built on the new `llm.*` events of `agent.events`.
 - Links from each conversation of the inspector to its OpenTelemetry traces (`SPADE_TRACE_URL`).
+- The multi-agent examples start their agents together, at a barrier (SPADE 4.3+).
 
 ## [0.4.0] - 2026-12-08
 

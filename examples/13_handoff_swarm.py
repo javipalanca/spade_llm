@@ -15,7 +15,7 @@ Run it::
 """
 
 import spade
-from example_utils import choose_llm, make_provider, quiet
+from example_utils import choose_llm, make_provider, quiet, start_together
 
 from spade_llm import ChatAgent, HandoffTool, LLMAgent, tool_call
 
@@ -67,8 +67,7 @@ async def main():
         ],
     )
     user = ChatAgent("user@localhost", "secret", target_agent_jid="triage@localhost", display_callback=quiet)
-    for agent in (triage, billing, support, user):
-        await agent.start()
+    await start_together(triage, billing, support, user)
 
     for text in ("Hi", "I was charged twice for my order", "Also, the app crashes when I pay"):
         print(f"user    > {text}")
