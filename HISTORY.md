@@ -3,7 +3,7 @@
 The most important changes of each version. All the details are in the
 [changelog](CHANGELOG.md).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-11
 
 - **LLM inspector** in the web interface of SPADE 4.3+: each conversation step by step (LLM
   calls, tool calls, guardrails, questions), tokens and cost, and the questions waiting for an
