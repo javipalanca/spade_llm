@@ -50,6 +50,7 @@ differ from the scripted ones (and from one run to the next).
 | [15_mcp_server.py](15_mcp_server.py) | SPADE agents as an MCP server through a gateway (`spade-llm mcp-serve`), used by an MCP client |
 | [16_a2a.py](16_a2a.py) | The A2A bridge (`spade_llm[a2a]`): `A2AServer`, an A2A client, `A2AAgentTool` and `A2AProxyAgent` |
 | [17_workflow.py](17_workflow.py) | A `WorkflowAgent`: `Sequential`, `Loop`, `Parallel`, `HumanStep` and `Route`, saved in SQLite and resumed after a restart |
+| [18_web_inspector.py](18_web_inspector.py) | The LLM inspector of the web interface (SPADE 4.3+): LLM calls, tool calls, tokens and the questions waiting for an answer |
 
 The examples need the ports 5222 and 5269 free: stop `spade run` (or any other
 XMPP server) before running them.

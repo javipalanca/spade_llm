@@ -11,6 +11,12 @@ from .types import InputGuardrail, OutputGuardrail
 logger = logging.getLogger("spade_llm.guardrails.processor")
 
 
+def _name(result: GuardrailResult, guardrail: object) -> None:
+    """Record in the result which guardrail gave it (``metadata["guardrail"]``)."""
+    if isinstance(result.metadata, dict):
+        result.metadata.setdefault("guardrail", getattr(guardrail, "name", type(guardrail).__name__))
+
+
 async def apply_input_guardrails(
     content: str,
     message: Message,
@@ -29,6 +35,7 @@ async def apply_input_guardrails(
 
     for guardrail in guardrails:
         result = await guardrail(current_content, context)
+        _name(result, guardrail)
 
         if result.action == GuardrailAction.BLOCK:
             logger.warning(f"Input blocked by {guardrail.name}: {result.reason}")
@@ -73,6 +80,7 @@ async def apply_output_guardrails(
 
     for guardrail in guardrails:
         result = await guardrail(current_content, context)
+        _name(result, guardrail)
 
         if result.action == GuardrailAction.BLOCK:
             logger.warning(f"Output blocked by {guardrail.name}: {result.reason}")

@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Callable, Dict, Optional, Tuple
 
 from ..context import ContextManager
+from ..events import Publisher, no_publish
 from ..persistence import ConversationStore
 from ..usage import Usage
 
@@ -57,8 +58,11 @@ class ConversationManager:
         store: Optional[ConversationStore] = None,
         max_conversations: Optional[int] = None,
         on_end: Optional[Callable[[str, str], None]] = None,
+        publish: Publisher = no_publish,
     ):
         self.context = context
+        #: Publishes the ``llm.conversation`` events (see :mod:`spade_llm.events`)
+        self.publish = publish
         self.store = store
         self.max_conversations = max_conversations
         self.on_end = on_end
@@ -79,13 +83,22 @@ class ConversationManager:
         """The record of a conversation, created if it is new."""
         if conversation_id not in self.states:
             self.states[conversation_id] = new_conversation_record()
+            self.publish("llm.conversation", conversation=conversation_id, state=ConversationState.ACTIVE, new=True)
         return self.states[conversation_id]
 
-    def end(self, conversation_id: str, reason: str) -> None:
-        """End a conversation (its state becomes ``reason``) and call ``on_end``."""
+    def end(self, conversation_id: str, reason: str, detail: Optional[str] = None) -> None:
+        """
+        End a conversation (its state becomes ``reason``) and call ``on_end``.
+
+        Args:
+            conversation_id: The conversation.
+            reason: Its new state (a :class:`ConversationState`).
+            detail: Why, for the ``llm.conversation`` event (e.g. the error).
+        """
         if conversation_id not in self.states:
             return
         self.states[conversation_id]["state"] = reason
+        self.publish("llm.conversation", conversation=conversation_id, state=reason, detail=detail)
         if self.on_end:
             self.on_end(conversation_id, reason)
         logger.info(f"Conversation {conversation_id} ended: {reason}")
@@ -96,13 +109,18 @@ class ConversationManager:
         if conversation is None:
             return
         logger.info(f"Conversation {conversation_id} goes on after ending with: {conversation['state']}")
+        previous = conversation["state"]
         conversation["state"] = ConversationState.ACTIVE
+        self.publish(
+            "llm.conversation", conversation=conversation_id, state=ConversationState.ACTIVE, previous=previous
+        )
 
     def reset(self, conversation_id: str) -> bool:
         """Start a known conversation again, so it can continue beyond its limits."""
         if conversation_id not in self.states:
             return False
         self.states[conversation_id] = new_conversation_record()
+        self.publish("llm.conversation", conversation=conversation_id, state=ConversationState.ACTIVE, reset=True)
         return True
 
     def mark_interrupted(self, conversation_id: str, interrupt_id: str) -> None:

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional
 from spade.message import Message
 from spade.template import BaseTemplate
 
+from ..events import Publisher, no_publish, preview
 from ..interrupts import Interrupt, PendingInterrupt, new_interrupt_id
 from ..multiagent.handoff import HANDOFF_REPLY_TO, get_handoff_metadata
 from ..tracing import inject_trace_context
@@ -36,6 +37,10 @@ class ConversationInterrupted(Exception):
         self.tool_name = tool_name
         self.tool_call_id = tool_call_id
         self.interrupt = interrupt
+
+
+#: The metadata of an answer given on behalf of who was asked (see ``LLMBehaviour.answer_interrupt``)
+ANSWERED_VIA = "answered_via"
 
 
 class InterruptAnswerTemplate(BaseTemplate):
@@ -86,8 +91,11 @@ class InterruptManager:
         send: Callable[[Message], Awaitable[None]],
         interrupt_to: Optional[str] = None,
         on_interrupt: Optional[Callable[[PendingInterrupt], None]] = None,
+        publish: Publisher = no_publish,
     ):
         self.conversations = conversations
+        #: Publishes the ``llm.interrupt*`` events (see :mod:`spade_llm.events`)
+        self.publish = publish
         self.send = send
         self.interrupt_to = interrupt_to
         self.on_interrupt = on_interrupt
@@ -155,6 +163,17 @@ class InterruptManager:
             pending.interrupt_id,
         )
         await self.send(self._question(pending))
+        self.publish(
+            "llm.interrupt",
+            conversation=conversation_id,
+            interrupt=pending.interrupt_id,
+            tool=pending.tool_name,
+            call=pending.tool_call_id,
+            question=preview(pending.question),
+            context=preview(pending.context),
+            to=pending.to,
+            type=pending.kind,
+        )
         if self.on_interrupt:
             self.on_interrupt(pending)
 
@@ -194,5 +213,14 @@ class InterruptManager:
             except Exception:
                 logger.exception("Could not delete interrupt %s", pending.interrupt_id)
         self.conversations.mark_resumed(pending.conversation_id)
+        self.publish(
+            "llm.interrupt.answered",
+            conversation=pending.conversation_id,
+            interrupt=pending.interrupt_id,
+            tool=pending.tool_name,
+            answer=preview(msg.body),
+            by=str(msg.sender) if msg.sender else None,
+            via=msg.get_metadata(ANSWERED_VIA),
+        )
         logger.info("Interrupt %s answered: resuming conversation %s", pending.interrupt_id, pending.conversation_id)
         return True

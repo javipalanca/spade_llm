@@ -3,10 +3,12 @@
 import asyncio
 import json
 import logging
+import time
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from ..context import ContextManager
+from ..events import no_publish, preview
 from ..hooks import CallbackContext, run_after_hooks, run_before_hooks
 from ..interrupts import Interrupt, is_approval
 from ..multiagent.handoff import ConversationHandedOff, Handoff, ToolHandedOff
@@ -184,11 +186,34 @@ class ToolRunner:
         tool_args = dict(tool_call.get("arguments") or {})
         tool_id = tool_call.get("id") or f"call_{tool_name}_{iteration}"
         logger.info(f"Processing tool call: {tool_name} with args: {tool_args}")
+        conversation_id = ctx.conversation_id if ctx else (get_current_conversation_id() or "")
+        publish = getattr(self.behaviour, "publish", None) or no_publish
+        publish(
+            "llm.tool.call",
+            conversation=conversation_id,
+            call=tool_id,
+            tool=tool_name,
+            arguments=preview(tool_args, 2000),
+            iteration=iteration,
+        )
+        start = time.monotonic()
+
+        def finished(status: str, result: Any = None) -> None:
+            publish(
+                "llm.tool.result",
+                conversation=conversation_id,
+                call=tool_id,
+                tool=tool_name,
+                status=status,
+                result=preview(result),
+                duration_ms=round((time.monotonic() - start) * 1000),
+            )
 
         tool = next((t for t in tools if t.name == tool_name), None)
         if tool is None:
             error_msg = f"Tool {tool_name} not found"
             logger.error(error_msg)
+            finished("error", {"error": error_msg})
             return tool_name, tool_id, {"error": error_msg}
 
         tool_ctx = self._tool_context(ctx, tool_id, tool_name)
@@ -203,24 +228,32 @@ class ToolRunner:
             },
         ) as span:
             resume = self.resume_values.pop(tool_id, None)
+            status = "hook"
             result = await run_before_hooks(self.hooks, "before_tool", tool_ctx, tool, tool_args)
             if result is None:
+                status = "ok"
                 try:
                     result = await self.invoke(tool, tool_args, tool_ctx, resume)
                 except asyncio.CancelledError:
                     raise
                 except Interrupt as interrupt:
                     logger.info(f"Tool {tool_name} interrupted the conversation: {interrupt.question}")
+                    finished("interrupted", interrupt.question)
                     return tool_name, tool_id, ToolInterrupted(interrupt)
                 except Handoff as handoff:
                     logger.info(f"Tool {tool_name} transferred the conversation to {handoff.to}")
+                    finished("handoff", f"Conversation transferred to {handoff.to}")
                     return tool_name, tool_id, ToolHandedOff(handoff)
                 except Exception as e:
                     error_msg = f"Error executing tool {tool_name}: {str(e)}"
                     logger.error(error_msg)
                     set_error(span, e)
                     result = {"error": error_msg}
+                    status = "error"
             result = await run_after_hooks(self.hooks, "after_tool", tool_ctx, tool, tool_args, result)
+        if status == "ok" and isinstance(result, dict) and set(result) == {"error"}:
+            status = "error"  # e.g. a call rejected by a human
+        finished(status, result)
         return tool_name, tool_id, result
 
     def _tool_context(self, ctx: Optional[CallbackContext], tool_id: str, tool_name: str) -> ToolContext:
