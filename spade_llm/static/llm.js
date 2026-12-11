@@ -1,7 +1,7 @@
 // The LLM inspector of SPADE-LLM: the model, tools and guardrails of the LLM
 // behaviours of the agent, its conversations step by step (messages, LLM calls,
 // tool calls, interrupts), the tokens and cost, and the questions waiting for an answer.
-import { html, useState, useMemo, useEffect, useRef, useResource, useStore, api, clock, dateTime, getQuery, setQuery, truncate } from "spade/lib.js";
+import { html, useState, useMemo, useEffect, useRef, useResource, useStore, api, clock, dateTime, getQuery, setQuery, truncate, BOOT } from "spade/lib.js";
 import { Icon, Badge, Card, Empty, Loading, ErrorBox, Stat, KeyValues, Drawer, EventRow, EventDetail, Sparkline, run } from "spade/ui.js";
 
 const API = "/spade/api/llm";
@@ -403,6 +403,15 @@ function History({ history }) {
   </div>`;
 }
 
+/** A distributed trace: a link to it with SPADE_TRACE_URL (or trace_url) set, otherwise its id. */
+function TraceLink({ traceId }) {
+  const template = BOOT.trace_url;
+  const short = html`<span class="mono" title=${traceId}>${traceId.slice(0, 12)}…</span>`;
+  return template
+    ? html`<a href=${template.replace("{trace_id}", traceId)} target="_blank" rel="noopener" title="Open the trace"><${Icon} name="link" size="sm" /> trace ${short}</a>`
+    : html`<span title=${`Trace ${traceId}. Set SPADE_TRACE_URL (or trace_url) to link it to Jaeger, Tempo, Langfuse, Phoenix…`}><${Icon} name="link" size="sm" /> trace ${short}</span>`;
+}
+
 function Conversation({ id, events, onEvent }) {
   const detail = useResource(`${API}/conversations/${encodeURIComponent(id)}`, ["llm.response", "llm.conversation", "llm.interrupt", "llm.tool.result"]);
   const [view, setView] = useState("timeline");
@@ -413,6 +422,8 @@ function Conversation({ id, events, onEvent }) {
   const reset = () => run(api.post(`${API}/conversations/${encodeURIComponent(id)}/reset`), "Conversation reset").then(detail.reload);
   const tools = mine.filter((e) => e.kind === "llm.tool.call").length;
   const calls = mine.filter((e) => e.kind === "llm.model.request").length;
+  // one trace per message that the agent answers
+  const traces = [...new Set(mine.map((e) => e.data.trace_id).filter(Boolean))];
   return html`<div class="stack">
     <section class="card">
       <div class="card-body stack" style="gap:10px">
@@ -428,6 +439,8 @@ function Conversation({ id, events, onEvent }) {
           <span><${Icon} name="coins" size="sm" /> ${num(c.usage.input_tokens)} in · ${num(c.usage.output_tokens)} out${c.usage.cost ? ` · ${cost(c.usage.cost)}` : ""}</span>
           ${c.start && html`<span><${Icon} name="clock" size="sm" /> started ${dateTime(since(c.start))}</span>`}
           ${c.handed_off_to && html`<span><${Icon} name="out" size="sm" /> handed off to <b>${c.handed_off_to}</b></span>`}
+          ${traces.slice(-3).map((traceId) => html`<${TraceLink} key=${traceId} traceId=${traceId} />`)}
+          ${traces.length > 3 && html`<span>and ${traces.length - 3} more traces</span>`}
         </div>
         ${calls > c.usage.llm_calls && html`<div class="small muted">Some LLM calls were answered by hooks.</div>`}
       </div>

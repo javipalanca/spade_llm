@@ -101,6 +101,14 @@ def set_error(span: Optional[Any], error: Any) -> None:
     span.set_attribute("error.type", type(error).__name__ if isinstance(error, BaseException) else "tool_error")
 
 
+def current_trace_id() -> Optional[str]:
+    """The id of the current distributed trace (32 hex digits), or None if there is none."""
+    if not HAS_OTEL:
+        return None
+    context = trace.get_current_span().get_span_context()
+    return format(context.trace_id, "032x") if context.is_valid else None
+
+
 def inject_trace_context(message: Any) -> None:
     """Put the current trace context in the metadata of an outgoing message."""
     if not HAS_OTEL:

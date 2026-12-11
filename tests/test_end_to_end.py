@@ -24,7 +24,20 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def run_program(tmp_path, source: str, timeout: float = 240) -> dict:
+def run_program(tmp_path, source: str, timeout: float = 240, attempts: int = 3) -> dict:
+    # The ports are free when chosen, but another process may take them before the
+    # embedded server listens (it happens on macOS runners): then try other ports.
+    for _ in range(attempts):
+        result = _run_program_once(tmp_path, source, timeout)
+        if "The embedded XMPP server could not start" not in result.stderr:
+            break
+    assert result.returncode == 0, result.stderr[-3000:]
+    lines = [line for line in result.stdout.splitlines() if line.startswith("RESULT ")]
+    assert lines, result.stdout[-3000:] + result.stderr[-3000:]
+    return json.loads(lines[-1][len("RESULT ") :])
+
+
+def _run_program_once(tmp_path, source: str, timeout: float) -> subprocess.CompletedProcess:
     client_port, server_port = free_port(), free_port()
     program = textwrap.dedent(source).replace("CLIENT_PORT", str(client_port))
     program += textwrap.dedent(
@@ -41,13 +54,9 @@ def run_program(tmp_path, source: str, timeout: float = 240) -> dict:
     # A file, not ``-c``: the processes of PyJabber may import the main module again
     script = tmp_path / "program.py"
     script.write_text(program, encoding="utf-8")
-    result = subprocess.run(
+    return subprocess.run(
         [sys.executable, str(script)], capture_output=True, text=True, timeout=timeout, cwd=str(tmp_path)
     )
-    assert result.returncode == 0, result.stderr[-3000:]
-    lines = [line for line in result.stdout.splitlines() if line.startswith("RESULT ")]
-    assert lines, result.stdout[-3000:] + result.stderr[-3000:]
-    return json.loads(lines[-1][len("RESULT ") :])
 
 
 def test_chat_with_memory_streaming_and_approval(tmp_path):

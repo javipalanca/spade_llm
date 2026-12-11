@@ -16,10 +16,9 @@ while it runs and answer that question from the page::
 
     http://localhost:10000/spade/ext/llm/
 
-Press Ctrl+C to stop it (without a terminal, it answers the question itself and stops).
+Press Ctrl+C, or Stop agent in the page, to stop it (without a terminal, it answers the question itself and stops).
 """
 
-import asyncio
 import sys
 
 import spade
@@ -107,12 +106,8 @@ async def main():
 
     if sys.stdin.isatty():
         print(f"\nThe assistant waits for the number of people: answer it at http://localhost:{PORT}/spade/ext/llm/")
-        print("Press Ctrl+C to stop.")
-        try:
-            while True:
-                await asyncio.sleep(1)
-        except asyncio.CancelledError:
-            pass
+        print("Press Ctrl+C (or Stop agent in the page) to stop.")
+        await spade.wait_until_finished(assistant)
     else:
         print("user      > 4")
         print(f"assistant > {await user.ask('4')}")
@@ -123,7 +118,4 @@ async def main():
 
 if __name__ == "__main__":
     choose_llm()
-    try:
-        spade.run(main(), embedded_xmpp_server=True)
-    except KeyboardInterrupt:
-        pass
+    spade.run(main(), embedded_xmpp_server=True)

@@ -22,7 +22,8 @@ Kind                        When
 ``llm.conversation``        A conversation changes its state (it ends, fails...).
 =========================== =====================================================
 
-Every event has the ``conversation`` it belongs to. The texts are cut to
+Every event has the ``conversation`` it belongs to and, when it happens inside an
+OpenTelemetry trace (see :mod:`spade_llm.tracing`), its ``trace_id``. The texts are cut to
 :data:`MAX_TEXT` characters. With an older SPADE nothing is published.
 """
 

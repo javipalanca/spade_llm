@@ -47,7 +47,7 @@ from ..providers.base_provider import BaseLLMProvider
 from ..routing import RoutingFunction, RoutingResponse
 from ..structured_output import ReadyForStructuredOutputTool
 from ..tools import LLMTool
-from ..tracing import extract_trace_context, inject_trace_context, start_span
+from ..tracing import current_trace_id, extract_trace_context, inject_trace_context, start_span
 from ..usage import Usage
 from ..utils import generate_conversation_id
 from ..utils.conversation_utils import _current_conversation_id
@@ -279,6 +279,10 @@ class LLMBehaviour(CyclicBehaviour):
         if events is None or not hasattr(events, "publish"):
             return
         try:
+            if "trace_id" not in data:
+                trace_id = current_trace_id()
+                if trace_id:
+                    data["trace_id"] = trace_id  # links the event to its distributed trace
             events.publish(kind, **data)
         except Exception:  # tracing must never break the agent
             logger.debug("Could not publish the event %s", kind, exc_info=True)
