@@ -22,7 +22,7 @@ Press Ctrl+C, or Stop agent in the page, to stop it (without a terminal, it answ
 import sys
 
 import spade
-from example_utils import choose_llm, make_provider, quiet
+from example_utils import choose_llm, make_provider, quiet, start_together
 
 from spade_llm import ChatAgent, LLMAgent, ToolContext, tool, tool_call
 from spade_llm.guardrails import KeywordGuardrail
@@ -87,9 +87,8 @@ async def main():
         system_prompt="You are a travel assistant. Use the tools to answer.",
     )
     user = ChatAgent("user@localhost", "secret", target_agent_jid="assistant@localhost", display_callback=quiet)
-    await assistant.start()
+    await start_together(assistant, user)
     assistant.web.start(hostname="localhost", port=PORT)
-    await user.start()
     print(f"LLM inspector: http://localhost:{PORT}/spade/ext/llm/\n")
 
     for text in [

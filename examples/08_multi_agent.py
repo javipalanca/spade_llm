@@ -12,7 +12,7 @@ Run it::
 """
 
 import spade
-from example_utils import choose_llm, make_provider, quiet
+from example_utils import choose_llm, make_provider, quiet, start_together
 
 from spade_llm import ChatAgent, LLMAgent
 
@@ -45,8 +45,7 @@ async def main():
         system_prompt="Summarize the text in one line.",
     )
     user = ChatAgent("user@localhost", "secret", target_agent_jid="translator@localhost", display_callback=quiet)
-    for agent in (translator, summarizer, user):
-        await agent.start()
+    await start_together(translator, summarizer, user)
 
     print(f"user       > {TEXT}")
     summary = await user.ask(TEXT)

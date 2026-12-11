@@ -16,6 +16,25 @@ find each other at run time.
 The patterns can be combined: a coordinator can discover its subagents, an
 agent used as a tool can hand off a conversation, and so on.
 
+## Starting the agents together
+
+An agent that starts first may send a message to one that does not exist yet,
+and the message is lost. With SPADE 4.3 or later, start them together, at a
+barrier: none of them begins (no behaviour runs, no LLM is called) until all of
+them have started, and the messages that arrive meanwhile wait in their mailboxes.
+
+```python
+await spade.start_agents([translator, summarizer, user], barrier=True)
+```
+
+The agents of several processes or machines meet with
+`agent.start(barrier=spade.Barrier(name, jids))`, with the same name and JIDs in
+each process. See
+[Starting agents together](https://spadeagents.eu/docs/spade/develop/guides/barrier/)
+in the SPADE documentation. The examples start their agents with
+`start_together()` (in `examples/example_utils.py`), which uses a barrier when
+SPADE has them.
+
 ## Pipeline
 
 Each agent sends its answer to the next one with `reply_to` (or a
