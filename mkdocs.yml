@@ -134,6 +134,7 @@ nav:
     - Persistence: guides/persistence.md
     - Streaming: guides/streaming.md
     - Observability: guides/observability.md
+    - LLM Inspector: guides/web-inspector.md
     - Testing Agents: guides/testing.md
     - Guardrails: guides/guardrails.md
     - Routing: guides/routing.md

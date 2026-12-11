@@ -1,0 +1,66 @@
+/* The LLM inspector of SPADE-LLM (it uses the variables of the theme of SPADE) */
+
+.llm-avatar { width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; background: linear-gradient(135deg, var(--violet-soft), var(--accent-soft)); color: var(--violet); flex: none; }
+.llm-avatar .icon { width: 30px; height: 30px; }
+.llm-warn { color: var(--warn); }
+
+.grid.llm-split { grid-template-columns: 340px minmax(0, 1fr); align-items: start; }
+@media (max-width: 1000px) { .grid.llm-split { grid-template-columns: 1fr; } }
+
+.grid.stats.llm-stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.llm-chart { margin-top: 8px; }
+.llm-chart .sparkline { width: 100%; height: 30px; }
+
+/* Texts */
+.llm-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
+.llm-text.mono { font-family: var(--mono); font-size: 12px; }
+.llm-more { border: 0; background: none; color: var(--accent-text); font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
+.llm-more:hover { text-decoration: underline; }
+.llm-json { margin: 4px 0 0; max-height: 260px; font-size: 12px; }
+.llm-section { margin-top: 14px; }
+.llm-prompt { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 12px; }
+.llm-error { color: var(--danger); font-family: var(--mono); white-space: pre-wrap; }
+.llm-facts { gap: 14px; }
+.llm-facts span { display: inline-flex; align-items: center; gap: 5px; }
+
+/* Questions waiting for an answer */
+.llm-waiting { border-color: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.llm-interrupt { display: flex; flex-direction: column; gap: 8px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.llm-interrupt:last-child { border-bottom: 0; }
+.llm-question { font-weight: 550; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The trace of a conversation */
+.llm-timeline { padding: 14px 18px 18px; max-height: 70vh; display: flex; flex-direction: column; }
+.llm-step { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; position: relative; padding-bottom: 12px; }
+.llm-step::before { content: ""; position: absolute; left: 14px; top: 30px; bottom: 0; width: 2px; background: var(--border); }
+.llm-step:last-child::before { display: none; }
+.llm-node { width: 30px; height: 30px; border-radius: 50%; position: relative; z-index: 1; display: grid; place-items: center; box-shadow: 0 0 0 3px var(--panel); }
+.llm-node.busy::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: llm-spin 1s linear infinite; }
+@keyframes llm-spin { to { transform: rotate(360deg); } }
+.llm-step-body { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel); padding: 7px 12px; display: flex; flex-direction: column; gap: 6px; }
+.llm-step-body.clickable { cursor: pointer; }
+.llm-step-body.clickable:hover { border-color: var(--border-strong); background: var(--hover); }
+.llm-step-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; min-height: 22px; }
+.llm-step.is-danger .llm-step-body { border-color: var(--danger); background: var(--danger-soft); }
+.llm-step.is-warn .llm-step-body { border-color: var(--warn); }
+.llm-io { display: flex; flex-direction: column; gap: 2px; }
+.llm-bubble { border-radius: 12px; padding: 7px 11px; align-self: flex-start; max-width: 100%; }
+.llm-bubble.in { background: var(--ok-soft); }
+.llm-bubble.out { background: var(--accent-soft); }
+.llm-reasoning summary { cursor: pointer; }
+
+/* What the LLM sees */
+.llm-history { padding: 12px 18px 18px; max-height: 70vh; display: flex; flex-direction: column; gap: 10px; }
+.llm-msg { border: 1px solid var(--border); border-left: 3px solid var(--gray); border-radius: var(--radius-sm); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+.llm-msg.role-user { border-left-color: var(--ok); }
+.llm-msg.role-assistant { border-left-color: var(--violet); }
+.llm-msg.role-tool { border-left-color: var(--pink); background: var(--panel-2); }
+.llm-msg.role-system { background: var(--panel-2); }
+
+/* The card of the dashboard */
+.llm-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.llm-summary > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.llm-summary b { font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.llm-summary b.mono { font-size: 13.5px; line-height: 25px; }
+.llm-last { margin: 12px -18px -16px; border-top: 1px solid var(--border); }
+@media (max-width: 600px) { .llm-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

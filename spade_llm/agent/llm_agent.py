@@ -91,6 +91,7 @@ class LLMAgent(Agent):
         on_interrupt: Optional[Callable[[PendingInterrupt], None]] = None,
         stream: bool = False,
         stream_interval: float = 0.2,
+        trace: bool = True,
         description: Optional[str] = None,
         skills: Optional[List[str]] = None,
         directory: bool = False,
@@ -147,6 +148,9 @@ class LLMAgent(Agent):
             stream: Send the text of the answers while the LLM generates them (messages with
                 ``message_type="llm_stream"``; :class:`ChatAgent` shows them as they arrive).
             stream_interval: Seconds between stream messages.
+            trace: Publish what the agent does (messages, LLM calls, tool calls...) as
+                ``llm.*`` events and show them in the LLM inspector of its web interface
+                (``/spade/ext/llm/``). Needs SPADE 4.3 or later.
             description: What the agent does (in its card, for the agents that look for it).
             skills: Keywords of what the agent can do (in its card).
             directory: Publish the card of the agent in the directory of agents (the
@@ -208,7 +212,12 @@ class LLMAgent(Agent):
             on_interrupt=on_interrupt,
             stream=stream,
             stream_interval=stream_interval,
+            trace=trace,
         )
+        if trace:
+            from ..web import install
+
+            install(self)  # the LLM inspector of the web interface
 
     @staticmethod
     def _agent_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
