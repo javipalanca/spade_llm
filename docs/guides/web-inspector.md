@@ -78,6 +78,20 @@ publishes these events, which any code can read too (e.g. to send them elsewhere
 
 Every event has the `conversation` it belongs to. Long texts are cut to 4000 characters.
 
+## Link to the traces
+
+With OpenTelemetry (see [observability](observability.md)), each message that the agent answers is a distributed
+trace, and its events carry its `trace_id`. The page shows the traces of each conversation. Set where to open them,
+with `{trace_id}` in its place, and they become links to Jaeger, Tempo, Langfuse, Phoenix...:
+
+```bash
+export SPADE_TRACE_URL="http://localhost:16686/trace/{trace_id}"   # Jaeger
+```
+
+or `agent.web.start(trace_url="http://localhost:16686/trace/{trace_id}")`. SPADE itself can trace the messages between
+agents too (`spade.otel.instrument()`, with SPADE 4.3 or later), so a request that goes through SPADE, BDI and LLM agents
+is a single trace.
+
 ```python
 with agent.events.subscribe(kinds=["llm.model.response"]) as subscription:
     async for event in subscription:

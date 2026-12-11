@@ -146,6 +146,24 @@ class TestEvents:
         await deliver(behaviour, user_message("hello"))
         assert behaviour.send.await_count == 1
 
+    async def test_the_events_have_the_trace_of_the_message(self):
+        events = Events()
+        behaviour = make_behaviour(ScriptedProvider(["hi"]), events)
+        traced = user_message("hello")
+        trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
+        traced.set_metadata("traceparent", f"00-{trace_id}-00f067aa0ba902b7-01")
+
+        await deliver(behaviour, traced)
+
+        assert events.published
+        assert all(e.data.get("trace_id") == trace_id for e in events.published)
+
+    async def test_no_trace_id_without_a_trace(self):
+        events = Events()
+        behaviour = make_behaviour(ScriptedProvider(["hi"]), events)
+        await deliver(behaviour, user_message("hello"))
+        assert all("trace_id" not in e.data for e in events.published)
+
     async def test_a_failing_tool(self):
         events = Events()
         provider = ScriptedProvider([tool_call("broken", city="X"), "Sorry"])
